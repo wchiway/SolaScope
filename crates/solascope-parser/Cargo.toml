@@ -3,6 +3,10 @@ name = "solascope-parser"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Tree-sitter code definitions and source chunking for SolaScope code search"
 
 [dependencies]
 solascope-core.workspace = true

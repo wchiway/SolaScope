@@ -3,6 +3,10 @@ name = "solascope-config"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Layered configuration and isolated credentials for SolaScope code search"
 
 [dependencies]
 solascope-core.workspace = true

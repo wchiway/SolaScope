@@ -3,6 +3,10 @@ name = "solascope-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Shared indexing and lexical, symbol, and semantic retrieval engine for SolaScope"
 
 [features]
 default = []

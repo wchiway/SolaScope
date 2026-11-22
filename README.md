@@ -57,6 +57,16 @@ sas update --check
 
 Both names update `solascope` and `sas` together in the running executable's directory. The updater resolves the latest stable GitHub Release, verifies SHA-256 and staged versions, and preserves configuration and indexes. It never downgrades a newer version; `--force` reinstalls the same version. No sudo or remote installer script is invoked. Stop existing MCP/watch sessions before updating on Windows; old running binaries may leave a reported backup directory to remove after those processes exit. See [self-update details](docs/installation.md#self-update).
 
+### Install from crates.io
+
+Install both CLI entry points from the registry:
+
+```bash
+cargo install solascope-cli --version 0.1.1 --locked
+```
+
+This compiles source and requires Rust/Cargo plus native C/C++ build tools and the platform SDK or development headers. Use Visual Studio C++ Build Tools and a Windows SDK for MSVC, Xcode Command Line Tools on macOS, or equivalent compiler/linker tools on Linux/WSL. Precompiled installers above do not require a development environment.
+
 ### Build from source
 
 Install both CLI entry points from a local checkout:
@@ -223,7 +233,7 @@ cargo fmt --all -- --check
 
 GitHub Actions is configured to run workspace formatting, Clippy, default tests, and package tests on Linux, macOS, and Windows, with `local-rerank` tests in a separate Linux job. After all checks pass, a reusable workflow builds both CLI binaries and packages them with public documentation and `SHA256SUMS`: `.tar.gz` on Unix, `.zip` on Windows, named by version and Rust target. Runs reuse Rust dependency caches and cancel superseded runs.
 
-Pushing a version tag such as `v0.1.1` automatically validates that it matches the workspace version and belongs to `main` history, runs the reusable CI/package workflow on that exact commit, and publishes a **GitHub Release** after all assets are verified. Unix archives include `install.sh` and the Windows ZIP includes `install.ps1`/`install.cmd`; all three installers are also exported as standalone assets. Combined `SHA256SUMS` covers the three archives and three installer files, giving seven assets including the checksum file. The description uses the DeepSeek Responses API (`deepseek-flash` by default) when the repository secret `DEEPSEEK_API_KEY` is configured; missing credentials or provider failures retain a factual changelog. Existing releases/tags are never overwritten. See [release operations](docs/releases.md) for configuration, tag-based retries, privacy, prereleases, and verification boundaries. Publishing to crates.io is not configured.
+Pushing a version tag such as `v0.1.1` automatically validates that it matches the workspace version and belongs to `main` history, runs the reusable CI/package workflow on that exact commit, and publishes a **GitHub Release** after all assets are verified. Unix archives include `install.sh` and the Windows ZIP includes `install.ps1`/`install.cmd`; all three installers are also exported as standalone assets. Combined `SHA256SUMS` covers the three archives and three installer files, giving seven assets including the checksum file. The description uses the DeepSeek Responses API (`deepseek-flash` by default) when the repository secret `DEEPSEEK_API_KEY` is configured; missing credentials or provider failures retain a factual changelog. Existing releases/tags are never overwritten. See [release operations](docs/releases.md) for configuration, tag-based retries, privacy, prereleases, and verification boundaries. The GitHub Release workflow does not publish to crates.io; registry publication is a separate manual maintainer operation.
 
 Release-tooling tests can also run locally with Python 3.11 or newer:
 

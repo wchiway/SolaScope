@@ -17,15 +17,18 @@ default-members = ["apps/solascope"]
 version = "0.1.1"
 edition = "2021"
 license = "Apache-2.0"
+license-file = "LICENSE"
+repository = "https://github.com/wchiway/SolaScope"
+readme = "README.md"
 
 [workspace.dependencies]
-solascope-core = { path = "crates/solascope-core" }
-solascope-config = { path = "crates/solascope-config" }
-solascope-scanner = { path = "crates/solascope-scanner" }
-solascope-parser = { path = "crates/solascope-parser" }
-solascope-models = { path = "crates/solascope-models" }
-solascope-storage = { path = "crates/solascope-storage" }
-solascope-engine = { path = "crates/solascope-engine" }
+solascope-core = { path = "crates/solascope-core", version = "=0.1.1" }
+solascope-config = { path = "crates/solascope-config", version = "=0.1.1" }
+solascope-scanner = { path = "crates/solascope-scanner", version = "=0.1.1" }
+solascope-parser = { path = "crates/solascope-parser", version = "=0.1.1" }
+solascope-models = { path = "crates/solascope-models", version = "=0.1.1" }
+solascope-storage = { path = "crates/solascope-storage", version = "=0.1.1" }
+solascope-engine = { path = "crates/solascope-engine", version = "=0.1.1" }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

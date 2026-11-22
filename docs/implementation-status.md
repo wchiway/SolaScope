@@ -45,7 +45,7 @@ Local-mock and filesystem tests cover metadata/redirect/checksum/archive rejecti
 - Rust caches are separated by job/platform/build policy and saved only for `main`; superseded ordinary CI runs are cancelled. Release publication is serialized and is not cancelled during uploads.
 - Archive and collection tests cover exact public content, executable permissions on Unix, combined archive/installer checksums, missing platforms, version mismatches, invalid inputs, and symlink rejection. Additional Python tests cover tag validation and bounded author-free changelog facts, PE dependencies, and DeepSeek Responses success/fallback/malformed/incomplete/error contracts. All Python release tooling uses the standard library.
 - `release.yml` validates an existing version tag, runs CI on that commit, and collects only same-run assets. It optionally generates a description with DeepSeek, creates a temporary draft, verifies uploaded assets, and publishes automatically. Only publishing has `contents: write`; only description generation receives `DEEPSEEK_API_KEY`. Collection never executes downloaded package binaries; native installation smoke tests execute the binaries built in the same packaging job.
-- Publishing to crates.io is not configured.
+- The GitHub Release workflow does not publish to crates.io; registry publication is a separate manual maintainer operation. Eight v0.1.0 packages are already published; v0.1.1 publication is being prepared.
 
 | Native platform | Runner | Archive |
 | --- | --- | --- |

@@ -3,6 +3,10 @@ name = "solascope-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Shared types, provider traits, and index interfaces for SolaScope code search"
 
 [dependencies]
 async-trait.workspace = true

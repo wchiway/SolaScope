@@ -3,6 +3,10 @@ name = "solascope-storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "SQLite generations, full-text search, and vector storage for SolaScope code search"
 
 [dependencies]
 solascope-core.workspace = true

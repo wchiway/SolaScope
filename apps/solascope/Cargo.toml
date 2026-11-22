@@ -3,6 +3,10 @@ name = "solascope-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Local-first code search CLI and MCP server with lexical, symbol, and semantic retrieval"
 default-run = "solascope"
 
 [lib]
