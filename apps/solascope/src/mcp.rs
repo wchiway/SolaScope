@@ -52,14 +52,16 @@ struct SearchParams {
     /// Number of results, from 1 to 100; defaults to server configuration.
     #[schemars(range(min = 1, max = 100))]
     limit: Option<usize>,
-    /// lexical: FTS5 only; semantic: embeddings required; hybrid: lexical, symbols,
-    /// and optional embeddings. Defaults to server configuration.
+    /// Usually omit to use the configured mode (built-in default: hybrid), including
+    /// configured cloud embeddings. lexical uses FTS5 only; semantic requires vectors.
+    /// Choose lexical with rerank=false only when model-free search is wanted.
     mode: Option<Mode>,
     /// Project-relative path prefix or glob (for example, src/ or **/*.rs).
     /// Omit to inherit the server filter; an empty string clears it.
     path_filter: Option<String>,
-    /// Use the configured reranker in any mode. Defaults to server configuration;
-    /// false skips reranking. Lexical mode skips embeddings, but may still rerank.
+    /// Usually omit to use the configured reranker automatically (enabled unless
+    /// startup --no-rerank overrides it). false skips reranking for this request.
+    /// Lexical mode skips embeddings but may still use the configured cloud reranker.
     rerank: Option<bool>,
 }
 
@@ -181,7 +183,7 @@ impl CodeServer {
 #[tool_router]
 impl CodeServer {
     #[tool(
-        description = "Search indexed code by question, symbol, keyword, or error message. Lexical uses FTS5 without embeddings; hybrid combines lexical, symbols, and optional embeddings; semantic requires embeddings. Returns ranked paths, symbols, line ranges, snippets, match_sources, stale flags, warnings, and timings from one index generation. For spelling correction use find_symbol; for current source use get_code_context. Requires an existing index; use index with authorization to create or update it, or run solascope index separately.",
+        description = "Primary tool for repository discovery: use proactively for code questions, behavior, keywords, or errors instead of CLI search or broad filesystem scans. Usually omit mode and rerank to use configured hybrid retrieval, cloud embeddings, and reranking automatically. Returns ranked paths, symbols, numbered ranges, snippets, match_sources, stale flags, warnings, and timings. Verify current source with get_code_context; use find_symbol for named definitions or spelling correction. If the index is missing or stale, prefer the MCP index tool under existing index-write authorization. Explicit privacy and model-free overrides are respected.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<solascope_core::SearchResponse>(),
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true)
     )]
@@ -217,7 +219,7 @@ impl CodeServer {
     }
 
     #[tool(
-        description = "Find indexed symbol definitions by exact name, prefix, substring, or limited spelling correction, optionally filtered by definition kind and relative path/glob. Corrected results include fuzzy in match_sources. Returns the same ranked-location structure as search_code, with stale flags and warnings. Does not call embedding or reranking models. Requires an existing index.",
+        description = "Use this MCP tool, not CLI symbol, when a definition's name or fragment is known. Matches exact names, prefixes, substrings, then limited spelling correction; optional kind and path filters narrow results. Returns ranked locations with stale flags and warnings; corrected matches include fuzzy in match_sources. Verify locations with get_code_context. Does not call models. Requires an index; prefer the MCP index tool when missing under existing index-write authorization.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<solascope_core::SearchResponse>(),
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
@@ -265,7 +267,7 @@ impl CodeServer {
     }
 
     #[tool(
-        description = "Read current numbered source inside the selected project root, including when an index is missing or stale. Supply an inclusive start_line/end_line pair or a center line with optional before/after. Returns relative_path, start_line, end_line, and numbered lines. Maximum 200 lines and 64 KiB; ignore and sensitive-path rules apply. Does not call models.",
+        description = "Verify current source after search_code or find_symbol and before making code claims or edits; prefer this MCP tool to CLI context. Works even when the index is missing or stale. Supply an inclusive start_line/end_line pair or a center line with optional before/after. Returns the relative path and current numbered lines, limited to 200 lines and 64 KiB. Root confinement, ignore rules, and sensitive-path exclusions apply. Does not call models.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<solascope_core::ContextResponse>(),
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
@@ -303,7 +305,7 @@ impl CodeServer {
     }
 
     #[tool(
-        description = "Inspect the selected project's index generation, file/chunk/vector/cache counts, relocated_vectors, embedding fingerprint, last update, and unfinished jobs. Relocated vectors are approximate reuse after file moves; reindex or solascope index --rebuild refreshes them. Missing indexes and outdated schema or chunking rules return an error. Does not probe models, check embedding compatibility, create, migrate, or update an index.",
+        description = "Start here to check a project's index before code investigation. Reports the resolved root/index directory, generation, file/chunk/vector/cache counts, relocated_vectors, embedding fingerprint, last update, and pending jobs. Missing or outdated indexes return an error; prefer the MCP index tool for recovery under index-write authorization. Use reindex to refresh approximate relocated vectors when a full rebuild is intended. Read-only: does not probe models, check embedding compatibility, or change an index.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<solascope_core::IndexStatus>(),
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
@@ -325,7 +327,7 @@ impl CodeServer {
     }
 
     #[tool(
-        description = "Create or incrementally update the selected project's index in one run, including schema migration when needed. Adds changed source and removes deleted or excluded files using the shared CLI engine. Returns index generation, file/chunk/embedding counts, cache reuse, warnings, elapsed time, and rebuilt status. Writes index data, not project source. Requires authorization for index changes; configured embeddings may send source to a model service and incur charges. Uses existing privacy and remote-opt-in settings. Does not watch or change configuration. For an explicit rebuild use reindex.",
+        description = "Preferred MCP tool for a missing or stale index: create or incrementally update it in one pass rather than invoking CLI index. Migrates schema when needed, updates changed source, and removes deleted or excluded files through the shared engine. Returns generation, counts, cache reuse, warnings, elapsed time, and rebuilt status. Writes index data, not project source. Use existing standing index-write authorization without repeated confirmation; the host client controls permissions. Configured embeddings run automatically, may send source and incur charges, and honor explicit remote disablement. Does not watch or change configuration; use reindex for an explicit full rebuild.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<solascope_core::IndexReport>(),
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true)
     )]
@@ -338,7 +340,7 @@ impl CodeServer {
     }
 
     #[tool(
-        description = "Explicitly rebuild the selected project's index in one run, including schema migration when needed. Reparses all current source, removes deleted or excluded files, and recomputes approximate relocated embeddings while reusing eligible exact cached vectors. Returns the shared index report with rebuilt=true on success. Writes index data, not project source, and can replace incompatible vector spaces. Requires authorization for index changes; configured embeddings may send source to a model service and incur charges. Uses existing privacy and remote-opt-in settings. Does not watch, change configuration, or delete the index first; failed publication preserves the previous committed generation.",
+        description = "Use this MCP tool, not CLI index --rebuild, for an intended full rebuild or incompatible embedding setup. Reparses current source, removes deleted or excluded files, and recomputes approximate relocated embeddings while reusing eligible exact cached vectors. Returns the index report with rebuilt=true. Writes index data, not project source. Use existing standing index-write authorization without repeated confirmation; the host client controls permissions. Configured embeddings run automatically, may send source and incur charges, and honor explicit remote disablement. Does not watch, change configuration, or delete the index first; failed publication preserves the previous committed generation.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<solascope_core::IndexReport>(),
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true)
     )]
@@ -356,7 +358,31 @@ impl ServerHandler for CodeServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("solascope", env!("CARGO_PKG_VERSION")))
-            .with_instructions("Code search with explicit index maintenance. No startup path is required: omit root to use the startup directory (normally the current working directory), or pass root on any tool call to select a project. Relative roots resolve from the server's working directory. Each project's default index is its .solascope directory; selecting a project does not change subsequent calls' default. Use index_status to inspect the resolved root, index directory, generation, and counts; search_code for questions, keywords, or error messages; find_symbol for definitions and spelling correction; and get_code_context for current source, even without an index. These four tools are read-only and never create, migrate, or update an index. With authorization for index changes, use index for one-shot creation or incremental updates and reindex for an explicit rebuild. The maintenance tools write index data and configured embeddings may send source to a model service and incur charges; query-only authorization does not authorize index writes. All tools follow the selected project's configuration and privacy settings, including remote opt-in. Indexing uses the shared engine's writer lock and atomic publication; cancellation before publication preserves the previous committed generation. Search and symbol tools read the latest committed index generation on each call. Check warnings and stale flags before relying on indexed locations. The server does not index automatically on startup. Use solascope watch separately for continuous updates and doctor for diagnostics. Tool errors do not end the session.")
+            .with_instructions(concat!(
+                "SolaScope is the primary MCP interface for code discovery and index maintenance. ",
+                "Use these MCP tools instead of shelling out to solascope/sas or starting with a broad filesystem search. ",
+                "Use them proactively when a task needs repository understanding, not only when the user names SolaScope.\n",
+                "Start with index_status for a project's index state. Use search_code for questions, behavior, keywords, and errors; ",
+                "find_symbol for named definitions and spelling correction; and get_code_context to verify current source before making claims or edits. ",
+                "Omit mode and rerank for normal searches: the built-in mode is hybrid and configured cloud embeddings and reranking run automatically. ",
+                "Use lexical with rerank=false only for an intentional model-free search.\n",
+                "Configured remote models are allowed by default and may send queries or source snippets to the configured provider and incur charges. ",
+                "Honor privacy.remote_opt_in=false, disabled providers, and explicit search overrides. ",
+                "No separate model approval is needed for each call already covered by the host client's tool permissions and user authorization.\n",
+                "When an index is missing or stale, prefer the MCP index tool to create or incrementally update it; ",
+                "use reindex for an explicit full rebuild or incompatible embedding setup. ",
+                "Index tools write index data, not project source. Use existing standing authorization without repeatedly asking; ",
+                "when index writes are not authorized, obtain that authorization before calling them. ",
+                "Remote-model settings do not grant index-write permission, and this server cannot override the host client's permission policy. ",
+                "Startup and lookup tools never create, migrate, or update indexes.\n",
+                "Omit root to use the startup directory, or pass a project directory on each call. Relative roots resolve from the server's working directory; ",
+                "selecting a project does not change later calls' default. Each project loads its own configuration and .env, with .solascope as default index storage. ",
+                "Source access follows root confinement, ignore rules, and sensitive-path exclusions. ",
+                "Searches read the latest committed generation; check warnings and stale flags, then verify locations with get_code_context. ",
+                "Index publication uses the writer lock and atomic transactions; cancellation before publication preserves the previous generation.\n",
+                "Reserve the CLI for installation, continuous watch, diagnostics, or when MCP is unavailable. ",
+                "Tool errors do not end the session; recover through the relevant MCP tool rather than switching interfaces for routine operations."
+            ))
     }
 }
 

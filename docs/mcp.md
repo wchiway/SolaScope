@@ -1,28 +1,27 @@
 # MCP integration
 
-SolaScope provides a stdio MCP server that shares the CLI's search engine and index. It offers four read-only lookup tools and two explicit index-maintenance tools.
+SolaScope's stdio MCP server is the primary interface for coding agents. It offers four read-only lookup tools and two index-maintenance tools, sharing the same engine and local index as the companion CLI.
 
-Run these commands in the project directory to build the index before starting the server:
+Start the server through your MCP client or from the project directory:
 
 ```bash
-solascope index
 solascope mcp
 ```
 
-Alternatively, start `solascope mcp` without pre-indexing and authorize an `index` tool call when the client requests one.
+No CLI pre-indexing is required. Use MCP `index` to create or update an index under the host client's index-write authorization. Configure cloud embedding and reranking providers once; normal searches use them automatically without a separate remote opt-in step.
 
 - No startup root or index path is required. The default project is the server's current working directory. An optional startup `--root` or process `SOLASCOPE__PROJECT__ROOT` changes that default.
 - All six tools accept an optional `root` project directory, so a client can select a project on each call. Absolute paths are accepted; relative roots resolve from the server's working directory. Omitting `root` or passing `null` uses the startup default, even after calls to another project.
 - A selected project's index defaults to `<root>/.solascope/`. `root` selects the source project, not a database file; `project.index_dir` can still override storage through normal configuration.
-- Startup never creates, updates, or migrates an index. The four lookup tools also never do so; `index` and `reindex` explicitly perform one-shot index mutations. Clients must authorize these tools explicitly: authorization to search does not authorize writes. A separate `watch` / `index --watch` process is still needed for continuous updates.
+- Startup never creates, updates, or migrates an index. The four lookup tools also never do so; `index` and `reindex` perform one-shot index mutations. Use standing index-write authorization when granted; search authorization alone does not authorize writes. A separate `watch` / `index --watch` process is still needed for continuous updates.
 - Stdout carries protocol messages only. Diagnostics go to stderr and, by default, `logs/solascope.log` beside the active configuration. `log.persist = false` disables the automatic copy; an explicit `log.output` can redirect traces to a protected file within the project.
 - Each selected project loads its own configuration and sibling `.env`, including custom index storage, parser, privacy, models, and search defaults. Startup `--config` remains an explicit settings override for every project. Tool arguments override startup `--limit`, `--mode`, `--path`, and `--no-rerank`, which override project defaults.
-- Search, symbol lookup, and status require an existing index. Missing indexes and outdated schemas or chunking rules can be recovered by an explicitly authorized `index` or `reindex` call, or by running CLI `index`. Context reads current source and works without an index.
+- Search, symbol lookup, and status require an existing index. Recover missing indexes and outdated schemas or chunking rules through MCP `index`; use `reindex` when a full rebuild is intended, under index-write authorization. Do not switch to CLI for routine recovery when MCP is available. Context reads current source and works without an index.
 - Each search or symbol call reads the latest committed index generation. MCP `index` and `reindex`, or a separate indexing process, can publish updates while the server stays running. Current ignore and sensitive-path checks apply on every call.
 
 ## Client configuration
 
-Clients that use an `mcpServers` configuration can launch the server as follows. Configure the client to require explicit user approval for `index` and `reindex`; remote embedding providers may receive source code and may charge for requests. Remote-model opt-in enables configured provider calls but does not grant client authorization for index writes.
+Clients that use an `mcpServers` configuration can launch the server as follows. For autonomous use, configure SolaScope tool permissions once in the host client, including `index` and `reindex` when index writes are authorized. Configured cloud models may receive queries/source and charge for requests. SolaScope respects client permissions but cannot change or bypass them; remote-model permission is separate from index-write authorization.
 
 ```json
 {
@@ -46,18 +45,18 @@ If `solascope` is not on `PATH`, set `command` to the binary's absolute path. `s
 For example, tool arguments for searching another project can be:
 
 ```json
-{ "root": "/abs/path/to/project", "query": "where are transactions committed", "mode": "lexical", "rerank": false }
+{ "root": "/abs/path/to/project", "query": "where are transactions committed" }
 ```
 
 Calling `index_status` with `{}` inspects the default project; `{ "root": "/abs/path/to/project" }` reports another project's resolved root and index directory. The same optional `root` argument selects the project for `index` and `reindex`. No tool changes the process working directory or the default for subsequent calls.
 
-For example, after explicit client/user authorization, call `index` with `{}` to create or incrementally update the startup-default project, or `{ "root": "/abs/path/to/project" }` to select another existing directory. `reindex` accepts the same arguments and requests a full rebuild.
+With index-write authorization in place, call `index` with `{}` to create or incrementally update the startup-default project, or `{ "root": "/abs/path/to/project" }` to select another existing directory. `reindex` accepts the same arguments and requests a full rebuild. Existing standing authorization can cover these calls; it need not be obtained again for each update.
 
 The server retains engines for up to eight additional projects to reuse model adapters and query caches. Project settings and `.env` are loaded on first access and again if an evicted project is revisited. Restart after configuration edits for consistent refresh; index generations and ignore files are checked on each call.
 
 Remote-model keys can be stored in a `.env` beside the user configuration: `~/.solascope/.env` on Linux/macOS or `$env:USERPROFILE\.solascope\.env` on Windows (PowerShell syntax). Client-provided `env` values become process variables and take precedence. `--config FILE` also loads a `.env` beside FILE. Restart the server after editing the file. Keep keys out of arguments, URLs, and TOML values.
 
-Remote models require `privacy.remote_opt_in = true`. Embedding and reranking are configured independently; see the [configuration reference](configuration.md).
+`privacy.remote_opt_in` defaults to `true`: configured cloud embedding and reranking run without a separate service opt-in. An explicit `false` still blocks remote providers and is never overridden by an MCP call. Existing configuration files are not rewritten; if an older file sets `false`, change that setting once and restart the server to enable cloud use. Embedding and reranking are configured independently; see the [configuration reference](configuration.md).
 
 End-to-end protocol tests use a raw JSON-RPC client and an rmcp SDK client. The client examples have not been tested with every commercial MCP client.
 
@@ -69,13 +68,43 @@ solascope mcp --probe
 
 `--probe` tests the startup default project's configured models with fixed sentences, without reading source code for probe input. Requests may incur model charges, and local models require their runtime to be available. A failed probe prevents normal startup. Reports go only to stderr. Without the flag, startup does not issue an inference probe.
 
+## Agent workflow and standing authorization
+
+The server's initialization instructions and tool descriptions tell agents to use MCP proactively for repository investigation, rather than waiting for the user to request SolaScope or shelling out to `solascope` / `sas`.
+
+1. Call `index_status` for the relevant project. If the index is missing, call MCP `index` under index-write authorization; do not require a separate CLI step.
+2. Use `search_code` for questions about behavior, keywords, or errors. Normally omit `mode` and `rerank`: the built-in mode is `hybrid`, with configured cloud embeddings and reranking enabled unless settings or startup options override them.
+3. Use `find_symbol` when a definition name is known. This dedicated lookup does not need a model request.
+4. Use `get_code_context` to verify current source before making claims or edits. Check `stale` and warnings instead of treating indexed snippets as current evidence.
+5. After source changes, use MCP `index` for an incremental update. Use `reindex` only for an intended full rebuild or incompatible embedding configuration. Reserve the CLI for installation, diagnostics, continuous watching, and fallback when MCP is unavailable.
+
+For a host agent that needs explicit project guidance, add the following to its instruction file (for example, `AGENTS.md` or `CLAUDE.md`):
+
+```text
+Use SolaScope MCP proactively for repository discovery instead of its CLI.
+Start with index_status, use search_code for questions, find_symbol for named
+symbols, and get_code_context to verify current source. For normal searches,
+omit mode and rerank so configured cloud embeddings and reranking stay enabled.
+Use MCP index/reindex for authorized index maintenance, not shell commands.
+Reuse existing standing authorization; do not ask again for a covered tool or
+model call. Honor explicit privacy restrictions and the host's permission policy.
+```
+
+This workflow is guidance, not a guarantee of agent behavior. The host decides whether to load server instructions, choose tools, and prompt for approval. A client allowlist or user-granted standing authorization can avoid repeated prompts; an MCP server cannot grant itself permission. `privacy.remote_opt_in` governs configured model access, not host tool approval or index writes. Configured cloud calls may send source and incur charges. No provider or credentials are discovered automatically.
+
+To intentionally avoid model calls for a search, use:
+
+```json
+{ "query": "transaction", "mode": "lexical", "rerank": false }
+```
+
 ## Tools
 
 `tools/list` includes parameter descriptions, typed `outputSchema` values for successful structured results, and per-tool annotations. The four lookup tools (`search_code`, `find_symbol`, `get_code_context`, and `index_status`) have `readOnlyHint: true` and `destructiveHint: false`; `search_code` has `openWorldHint: true` because configured models may use a remote service, while the other three have `openWorldHint: false`. The `index` and `reindex` tools have `readOnlyHint: false`, `destructiveHint: true`, and `openWorldHint: true`; they are not advertised as idempotent. These annotations describe behavior and do not replace client/user authorization. Configured diagnostics can still write logs.
 
-Use `search_code` to locate code from a question, keyword, or error; `find_symbol` for definitions and spelling correction; `get_code_context` to inspect current source; and `index_status` to inspect index counts and generation. Inspect warnings and `stale` before relying on indexed locations. Use `index` for a one-shot creation or incremental update, and `reindex` for an explicit full rebuild. These mutation calls share the same configuration, privacy checks, remote opt-in, writer lock, and atomic publication behavior as Engine indexing. Configured remote embeddings can send source code to a provider and incur charges; `privacy.remote_opt_in = true` permits remote model use but does not authorize the client to perform an index mutation. Tools do not offer watch or model-probe options.
+Use the MCP workflow above for discovery and source verification. `index` creates or incrementally updates the index, while `reindex` requests a full rebuild. Both share Engine's configuration, privacy checks, writer lock, and atomic publication. Configured remote embeddings run automatically unless explicitly disabled; remote-model settings do not grant host index-write permission. Tools do not offer watch or model-probe options.
 
-The four lookup tools do not write or migrate indexes. The `index` and `reindex` tools can create/migrate/update them and require explicit authorization. All tools accept the same optional project selector:
+The four lookup tools do not write or migrate indexes. The `index` and `reindex` tools can create/migrate/update them under index-write authorization, including standing authorization. All tools accept the same optional project selector:
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -89,9 +118,9 @@ Source paths and `path_filter` are relative to the selected project. `root` may 
 | --- | --- | --- |
 | `query` | string, required | 1–4096 UTF-8 bytes; cannot be blank |
 | `limit` | integer | 1–100 |
-| `mode` | `lexical` \| `semantic` \| `hybrid` | Defaults to the server's configured mode |
+| `mode` | `lexical` \| `semantic` \| `hybrid` | Usually omit; uses configured mode, with `hybrid` as the built-in default |
 | `path_filter` | string | Project-relative path prefix or glob; omitted/null inherits the server filter, `""` clears it |
-| `rerank` | boolean | Whether to use the configured reranker |
+| `rerank` | boolean | Usually omit; configured reranker is used unless startup `--no-rerank` disables it. `false` skips it for this call |
 
 Lexical mode uses FTS5 without embeddings, semantic mode uses vectors, and hybrid mode combines lexical, symbol, and optional vector retrieval. Reranking is independent and can run in any mode; set `rerank: false` with `mode: "lexical"` to avoid all model calls.
 
@@ -194,11 +223,11 @@ Normal application errors return a tool result with `isError: true`; a failed to
 | --- | --- |
 | 1 | Storage or I/O error; inspect the index with `doctor` |
 | 2 | Invalid arguments, configuration, or privacy boundary; correct the request or settings |
-| 3 | Missing index or outdated schema/chunking rules; call `index` or `reindex` with explicit authorization, or run CLI `index` |
+| 3 | Missing index or outdated schema/chunking rules; prefer MCP `index` under index-write authorization; use `reindex` for an intended full rebuild |
 | 4 | Unavailable model, authentication failure, or incompatible vector space; check the service and settings, then call `reindex` if a full rebuild is needed |
 | 5 | Writer conflict, usually another MCP mutation, CLI `index`, or `watch` process; retry after it finishes |
 | 130 | Operation cancelled |
 
 Invalid parameter types and unknown fields also return `isError: true`, with an explanation in textual `content`. API keys and full remote error bodies are excluded from tool errors.
 
-Use MCP `index` and `reindex` for explicitly authorized one-shot maintenance; use the CLI's `index`, `watch`, and `doctor` commands for maintenance and diagnostics, including continuous watching. MCP selects projects per call through its six tools above. See [support and limitations](implementation-status.md) for the tested scope; mutation tests use isolated temporary projects and local model mocks.
+Prefer MCP `index` and `reindex` for authorized one-shot maintenance; use CLI `watch` and `doctor` for continuous updates and diagnostics, or CLI indexing when MCP is unavailable. MCP selects projects per call through its six tools above. See [support and limitations](implementation-status.md) for the tested scope; protocol/default-policy tests use isolated temporary projects and local model mocks, not live-provider quality or commercial-client adoption tests.

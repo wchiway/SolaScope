@@ -10,7 +10,7 @@ use solascope_core::{ContextRequest, Error, Result, SearchMode, MAX_CONTEXT_LINE
     name = "solascope",
     bin_name = "solascope",
     version,
-    about = "Local-first code indexing and search",
+    about = "MCP-first code search with cloud embeddings and reranking",
     disable_help_subcommand = true
 )]
 pub(crate) struct Cli {

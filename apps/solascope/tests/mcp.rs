@@ -101,6 +101,19 @@ impl NativeClient {
         assert!(response.get("error").is_none(), "{response}");
         assert_eq!(response["result"]["serverInfo"]["name"], "solascope");
         assert!(response["result"]["capabilities"]["tools"].is_object());
+        let instructions = response["result"]["instructions"].as_str().unwrap();
+        for guidance in [
+            "primary MCP interface",
+            "Use them proactively",
+            "Omit mode and rerank",
+            "cloud embeddings and reranking run automatically",
+            "privacy.remote_opt_in=false",
+            "Use existing standing authorization",
+            "cannot override the host client's permission policy",
+            "Reserve the CLI for installation, continuous watch, diagnostics",
+        ] {
+            assert!(instructions.contains(guidance), "{instructions}");
+        }
         client
             .send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
             .await;
@@ -203,6 +216,10 @@ async fn native_json_rpc_initialization_schema_calls_errors_and_eof() {
                 .unwrap()
                 .contains("authorization"));
             assert!(tool["description"].as_str().unwrap().contains("charges"));
+            assert!(tool["description"]
+                .as_str()
+                .unwrap()
+                .contains("standing index-write authorization"));
             assert!(tool["outputSchema"]["properties"].get("rebuilt").is_some());
             assert_eq!(tool["inputSchema"]["additionalProperties"], false);
             assert_eq!(
@@ -237,7 +254,21 @@ async fn native_json_rpc_initialization_schema_calls_errors_and_eof() {
         .iter()
         .find(|tool| tool["name"] == "search_code")
         .unwrap();
+    let description = search["description"].as_str().unwrap();
+    assert!(description.contains("use proactively"), "{search}");
+    assert!(description.contains("omit mode and rerank"), "{search}");
+    assert!(description.contains("cloud embeddings"), "{search}");
+    assert!(description.contains("MCP index tool"), "{search}");
     let schema = &search["inputSchema"];
+    for parameter in ["mode", "rerank"] {
+        assert!(
+            schema["properties"][parameter]["description"]
+                .as_str()
+                .unwrap()
+                .contains("Usually omit"),
+            "{schema}"
+        );
+    }
     assert_eq!(schema["type"], "object");
     assert_eq!(schema["additionalProperties"], false);
     assert!(schema["required"]
@@ -1369,7 +1400,7 @@ async fn lexical_reranking_uses_dotenv_and_can_be_disabled_per_request() {
     let config = settings.path().join("mcp.toml");
     let api_key = "fixture-key";
     std::fs::write(&config, format!(
-        "[privacy]\nremote_opt_in=true\n[rerank]\nprovider='siliconflow'\nmodel='test-reranker'\nendpoint='{}'\napi_key_env='SOLASCOPE_MCP_RERANK_KEY'\nfail_open=false\n",
+        "[rerank]\nprovider='siliconflow'\nmodel='test-reranker'\nendpoint='{}'\napi_key_env='SOLASCOPE_MCP_RERANK_KEY'\nfail_open=false\n",
         server.uri(),
     )).unwrap();
     std::fs::write(
@@ -1429,6 +1460,147 @@ async fn lexical_reranking_uses_dotenv_and_can_be_disabled_per_request() {
     }
     client.close().await;
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn configured_cloud_models_run_by_default_and_respect_offline_overrides() {
+    let root = fixture(false).await;
+    let denied = fixture(false).await;
+    let server = MockServer::start().await;
+    let api_key = "default-cloud-fixture-key";
+    let settings = format!(
+        "[embedding]\nprovider='remote'\nmodel='test-model'\nendpoint='{}'\ndimensions=2\napi_key_env='SOLASCOPE_MCP_CLOUD_KEY'\nretries=0\n[rerank]\nprovider='remote'\nmodel='test-reranker'\nendpoint='{}'\napi_key_env='SOLASCOPE_MCP_CLOUD_KEY'\nfail_open=false\n[privacy]\nsensitive_path_patterns=['private.rs']\n",
+        server.uri(), server.uri(),
+    );
+    for project in [root.path(), denied.path()] {
+        let mut configuration = settings.clone();
+        if project == denied.path() {
+            configuration.push_str("remote_opt_in=false\n");
+        }
+        std::fs::write(project.join(".solascope.toml"), configuration).unwrap();
+        std::fs::write(
+            project.join(".env"),
+            format!("SOLASCOPE_MCP_CLOUD_KEY={api_key}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            project.join("private.rs"),
+            "pub fn private_cloud_secret() {}\n",
+        )
+        .unwrap();
+    }
+    Mock::given(method("POST"))
+        .and(path("/v1/embeddings"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            format!("Bearer {api_key}"),
+        ))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            assert!(!body.to_string().contains("private_cloud_secret"));
+            assert!(!body.to_string().contains(api_key));
+            let data: Vec<_> = body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(index, _)| json!({"index": index, "embedding": [1.0, 0.25]}))
+                .collect();
+            ResponseTemplate::new(200).set_body_json(json!({"data": data}))
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rerank"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            format!("Bearer {api_key}"),
+        ))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            assert!(!body.to_string().contains("private_cloud_secret"));
+            assert!(!body.to_string().contains(api_key));
+            ResponseTemplate::new(200).set_body_json(json!({
+                "results": [{"index": 0, "relevance_score": 0.9}]
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut client = NativeClient::start(root.path()).await;
+    assert!(server.received_requests().await.unwrap().is_empty());
+    assert!(!root.path().join(".solascope").exists());
+    for (tool, arguments) in [
+        ("index", json!({"root": denied.path()})),
+        (
+            "search_code",
+            json!({"root": denied.path(), "query": "mcp_fixture_symbol"}),
+        ),
+    ] {
+        let result = client.call(tool, arguments).await;
+        assert_eq!(result["result"]["isError"], true, "{result}");
+        assert_eq!(
+            result["result"]["structuredContent"]["error"]["exit_code"],
+            2
+        );
+    }
+    assert!(!denied.path().join(".solascope").exists());
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    let indexed = client.call("index", json!({})).await;
+    assert_eq!(indexed["result"]["isError"], false, "{indexed}");
+    assert_eq!(indexed["result"]["structuredContent"]["files_total"], 1);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    let ranked = client
+        .call("search_code", json!({"query": "mcp_fixture_symbol"}))
+        .await;
+    assert_eq!(ranked["result"]["isError"], false, "{ranked}");
+    let response = &ranked["result"]["structuredContent"];
+    assert_eq!(response["mode"], "hybrid");
+    assert_eq!(response["warnings"], json!([]));
+    for channel in ["vector", "rerank"] {
+        assert!(
+            response["results"][0]["match_sources"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(channel)),
+            "{ranked}"
+        );
+    }
+    assert!(!ranked.to_string().contains(api_key));
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+
+    let offline = client
+        .call(
+            "search_code",
+            json!({
+                "query": "mcp_fixture_symbol", "mode": "lexical", "rerank": false
+            }),
+        )
+        .await;
+    assert_eq!(offline["result"]["isError"], false, "{offline}");
+    assert_eq!(offline["result"]["structuredContent"]["mode"], "lexical");
+    assert_eq!(
+        offline["result"]["structuredContent"]["results"][0]["match_sources"],
+        json!(["lexical"])
+    );
+    for (tool, arguments) in [
+        ("find_symbol", json!({"name": "mcp_fixture_symbol"})),
+        ("get_code_context", json!({"path": "fixture.rs", "line": 1})),
+        ("index_status", json!({})),
+    ] {
+        let result = client.call(tool, arguments).await;
+        assert_eq!(result["result"]["isError"], false, "{result}");
+        assert!(!result.to_string().contains(api_key));
+    }
+    let private = client
+        .call("get_code_context", json!({"path": "private.rs", "line": 1}))
+        .await;
+    assert_eq!(private["result"]["isError"], true, "{private}");
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    client.close().await;
 }
 
 #[tokio::test]

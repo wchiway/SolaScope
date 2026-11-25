@@ -160,7 +160,7 @@ async fn execute(cli: Cli, config: Config) -> Result<()> {
             }
         }
         eprintln!(
-            "Next: solascope index --root {}",
+            "Next: connect solascope mcp to your client, then call the MCP index tool for {}",
             config.project.root.display()
         );
         return require_healthy_probes(&checks);

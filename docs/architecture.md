@@ -16,7 +16,7 @@
 
 The CLI, MCP server, and benchmark tool call the same `solascope_engine::Engine`. Chunking lives in parser, lexical and vector retrieval in storage, and pipeline orchestration in engine. Core defines the shared interfaces.
 
-Cloned Engine instances share lazily initialized model adapters and a query-vector cache. Embedding requests made through the same shared provider adapter also share cooldown and adaptive concurrency state across indexing and queries. Independent provider or Engine instances and separate processes do not share that state. A local ONNX model is reused across requests. Models are disabled by default, so the core application can build and start without an inference service.
+Cloned Engine instances share lazily initialized model adapters and a query-vector cache. Embedding requests made through the same shared provider adapter also share cooldown and adaptive concurrency state across indexing and queries. Independent provider or Engine instances and separate processes do not share that state. A local ONNX model is reused across requests. Providers remain disabled until configured, so the core application can build and start without an inference service. Configured cloud models are allowed by default (`privacy.remote_opt_in = true`); an explicit `false` is enforced by both configuration validation and model adapters. MCP is the primary agent surface, with hybrid search and configured reranking enabled unless explicitly overridden.
 
 ## Indexing pipeline
 

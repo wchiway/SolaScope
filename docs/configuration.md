@@ -14,7 +14,7 @@ Configuration sources apply in this order, from highest to lowest priority:
 
 `solascope init` / `sas init` creates only the user configuration described above. It does not write files to the project directory or overwrite an existing configuration. The generated file omits `project.root` and `project.index_dir`, so indexing and search continue to use the current project or `--root`. Project configuration is an optional override for advanced use; `init` no longer accepts a positional project path.
 
-If `init` reports `already exists and was left unchanged`, it refused to overwrite the user configuration and returned exit code 2. This message does not mean the existing configuration is invalid. Skip `init` and run `index` with the existing settings.
+If `init` reports `already exists and was left unchanged`, it refused to overwrite the user configuration and returned exit code 2. This message does not mean the existing configuration is invalid. Skip `init` and connect the MCP server using the existing settings, then call MCP `index` under index-write authorization. CLI indexing remains available for terminal use.
 
 If the new user configuration does not exist, SolaScope reads the legacy `<system-config-directory>/solascope/config.toml` for compatibility. It does not move or rewrite that file, or merge the new and legacy user configurations.
 
@@ -67,7 +67,7 @@ Each CLI invocation reloads these files. Restart MCP/watch services after changi
 
 ## Fields
 
-`solascope init` generates the default user configuration, omitting the project-specific `project.root` and `project.index_dir` values. Embedding and reranking are disabled by default, so no model service is required and no source code is transmitted.
+`solascope init` generates the default user configuration, omitting the project-specific `project.root` and `project.index_dir` values. Configure cloud embedding and reranking providers once for the preferred MCP workflow. `privacy.remote_opt_in` defaults to `true`, so configured remote models run without an additional service opt-in. Providers remain `disabled` until configured; the bare defaults still start without a model service and transmit no source. Existing files, including an explicit `remote_opt_in = false`, are preserved.
 
 ### project
 
@@ -244,12 +244,14 @@ Embedding and reranking providers can be combined independently. Changing the re
 
 | Field | Default | Description |
 | --- | --- | --- |
-| `remote_opt_in` | `false` | Allow sending code snippets to remote models |
+| `remote_opt_in` | `true` | Allow configured remote models automatically; explicit `false` blocks remote calls |
 | `sensitive_path_patterns` | `[]` | Additional sensitive-path globs; matching paths cannot be indexed or read |
 | `symlink_policy` | `skip` | `skip`: ignore symlinks; `within_root`: follow links whose targets remain inside the root |
 | `allow_external_paths` | `false` | Setting this to `true` is unsupported in v0.1; source reads are always confined to the project root |
 
-Every HTTP model provider except Ollama on a local loopback address requires explicit opt-in, even when configured with a local address. Endpoints accept only HTTP(S) and reject embedded credentials, query strings, and fragments. The HTTP client does not follow redirects. Local loopback requests bypass environment proxies, and `localhost` is pinned to `127.0.0.1`.
+Configured HTTP model providers are allowed by default and may send queries or source snippets to the configured service and incur charges. An explicit `remote_opt_in = false` rejects every HTTP provider except Ollama on a local loopback address, including other providers configured with a local address. It never changes implicitly during an MCP call. This default applies to both MCP and CLI because they share configuration and model adapters; it does not select providers, infer credentials, or grant host tool/index-write permissions. Existing user/project/process overrides retain their precedence, so older files that set `false` still block remote use until changed by the user.
+
+Endpoints accept only HTTP(S) and reject embedded credentials, query strings, and fragments. The HTTP client does not follow redirects. Local loopback requests bypass environment proxies, and `localhost` is pinned to `127.0.0.1`.
 
 HTTP errors and error envelopes within HTTP 200 responses are classified by provider error codes. Authentication, balance, and permanent quota failures are not retried; known rate limits and transient failures receive bounded retries and may trigger shared embedding cooldown. Full error bodies, URLs, raw HTTP headers, and keys are not echoed.
 

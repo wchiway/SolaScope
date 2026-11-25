@@ -1,6 +1,6 @@
 # Support and limitations
 
-Current version: v0.1.1.
+Published version: v0.1.1. MCP-first guidance and remote-enabled defaults below describe newer source changes, not the published v0.1.1 binaries. Existing installations and running MCP sessions are not updated automatically.
 
 ## Features
 
@@ -12,14 +12,14 @@ Current version: v0.1.1.
 | Retrieval | Lexical, symbol, and exact-vector retrieval with RRF fusion; results include line ranges, match sources, and stale status |
 | Embeddings | Ollama, generic/OpenAI-compatible APIs, DashScope, and SiliconFlow |
 | Reranking | Generic compatible HTTP services, DashScope, SiliconFlow, and optional FastEmbed/ONNX |
-| MCP | Four read-only lookup tools plus one-shot `index` and `reindex` mutations over stdio, sharing Engine with the CLI; typed outputs, tool annotations, a current-directory default, and per-call project selection |
+| MCP | Primary agent interface: four read-only lookup tools plus one-shot `index` and `reindex` mutations over stdio; proactive MCP-first instructions, configured cloud retrieval by default, typed outputs, tool annotations, and per-call project selection |
 | Evaluation | Labeled-query quality metrics, indexing times, query percentiles, and Linux resident-memory sampling |
 
 See [configuration](configuration.md), [architecture](architecture.md), and [recorded benchmarks](benchmarks.md) for details.
 
 ## Validation
 
-Workspace tests, Clippy, formatting checks, and CLI end-to-end checks have run on Linux x86_64. HTTP model protocols use local mock services; MCP tests use both raw JSON-RPC and rmcp SDK clients. MCP coverage includes tool schemas and annotations, current-directory startup, per-call project selection, isolated project configuration and credentials, startup defaults and request overrides, independent reranking with `.env` authentication, current source visibility, index generation updates, and missing/outdated-index recovery. Mutation tests also exercise index creation, incremental edits and deletions, one-shot behavior with `index.watch = true`, explicit rebuilds and embedding-cache reuse, chunking/fingerprint recovery, writer conflicts, remote opt-in, and cancellation cleanup with the previous generation preserved. These checks use isolated temporary projects and local model mocks, not live providers. Embedding retry, cooldown, adaptive concurrency, RPM/TPM budget, and timeout behavior are exercised with local mocks and virtual time; these checks do not establish real provider throughput, quota behavior, or service-specific `Retry-After` behavior.
+Workspace tests, Clippy, formatting checks, and CLI end-to-end checks have run on Linux x86_64. HTTP model protocols use local mock services; MCP tests use both raw JSON-RPC and rmcp SDK clients. MCP coverage includes tool schemas and annotations, current-directory startup, per-call project selection, isolated project configuration and credentials, startup defaults and request overrides, independent reranking with `.env` authentication, current source visibility, index generation updates, and missing/outdated-index recovery. Mutation tests also exercise index creation, incremental edits and deletions, one-shot behavior with `index.watch = true`, explicit rebuilds and embedding-cache reuse, chunking/fingerprint recovery, writer conflicts, remote opt-in, and cancellation cleanup with the previous generation preserved. Default-policy protocol tests verify proactive MCP instructions, configured cloud embedding/reranking without an explicit opt-in field, zero requests when remote use is explicitly disabled, model-free per-call overrides, and sensitive-source exclusion. These checks use isolated temporary projects and local model mocks, not live providers, and do not establish that every host agent will choose MCP or suppress its own permission prompts. Embedding retry, cooldown, adaptive concurrency, RPM/TPM budget, and timeout behavior are exercised with local mocks and virtual time; these checks do not establish real provider throughput, quota behavior, or service-specific `Retry-After` behavior.
 
 ```bash
 cargo test --workspace --all-targets --locked

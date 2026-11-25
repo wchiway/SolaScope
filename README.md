@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Local-first code search that turns a question, symbol name, keyword, or error message into a file, symbol, and line range. Use it from the terminal with `solascope` or `sas`, or connect an assistant through the MCP server.
+MCP-first code search for coding agents: turn a question, symbol name, keyword, or error message into a file, symbol, and line range without shelling out to a search CLI. The MCP server is the primary agent interface; `solascope` and `sas` provide installation, diagnostics, continuous watching, and terminal access.
 
-SolaScope works without a model. SQLite FTS5 and symbol lookup provide the default search; optional embeddings and reranking add model-based retrieval.
+Configure cloud embeddings and reranking once, then let MCP search use them automatically with the default hybrid retrieval. Configured remote models are allowed by default; explicit privacy restrictions remain effective. No provider or credentials are selected automatically, and local lexical/symbol search remains available without models.
 
 - **Incremental indexing.** Reparse changed files and request embeddings only for uncached inputs.
 - **Source locations.** Results include relative paths, symbols, line ranges, snippets, and a `stale` flag when the source changes.
@@ -12,7 +12,7 @@ SolaScope works without a model. SQLite FTS5 and symbol lookup provide the defau
 - **Independent model providers.** Choose embedding and reranking services separately, including Ollama, OpenAI-compatible APIs, DashScope, SiliconFlow, and optional local ONNX reranking.
 - **One search engine.** The CLI, MCP server, and benchmark tools share the same indexing and retrieval implementation.
 
-Current version: **0.1.1**. See [support and limitations](docs/implementation-status.md) for the tested scope.
+Published version: **0.1.1**. The MCP-first guidance and remote-enabled defaults described here are source changes; published 0.1.1 binaries retain the earlier defaults. Build this source to use the changes until a newer release is published. See [support and limitations](docs/implementation-status.md) for the tested scope.
 
 ## Architecture at a glance
 
@@ -85,16 +85,30 @@ cargo build --release --locked -p solascope-cli --bins
 
 The binaries are written to `target/release/`. `solascope` and `sas` accept the same commands and options and produce the same output.
 
-## Quick start
+## Quick start: MCP for agents
 
-Run these commands in the repository you want to search:
+Create user defaults once, then configure your preferred cloud embedding and reranking providers using the [provider examples](docs/configuration.md#examples):
 
 ```bash
 solascope init
-solascope index
-sas search "where are database transactions committed"
-sas status
 ```
+
+Connect your coding client's MCP server configuration:
+
+```json
+{
+  "mcpServers": {
+    "solascope": {
+      "command": "solascope",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+The agent should use MCP tools directly: `index_status` to check the project, `index` to create or update its index, `search_code` for discovery, and `get_code_context` to verify source. For a normal search, send `{ "query": "where are database transactions committed" }`; omit `mode` and `rerank` to use configured hybrid/cloud retrieval automatically. Use `find_symbol` when the definition name is known.
+
+Configure the host client's SolaScope tool permissions once if you want autonomous use, including index writes when appropriate. Calls covered by standing authorization do not need a fresh model-use confirmation. SolaScope cannot override host permission prompts; see the [agent workflow and authorization guide](docs/mcp.md#agent-workflow-and-standing-authorization).
 
 `init` creates a user configuration file and leaves an existing file untouched:
 
@@ -122,9 +136,17 @@ Keep the index up to date while editing:
 solascope index --watch
 ```
 
-Results identify a relative path, a 1-based line range, a symbol when available, a score, and a source snippet. After changing source files, run `index` again or leave a watcher running.
+Results identify a relative path, a 1-based line range, a symbol when available, a score, and a source snippet. After changing source files, call the MCP `index` tool or leave a watcher running.
 
 ## CLI
+
+Use the CLI for terminal workflows and operations not exposed by MCP. Agents with an available MCP connection should use the corresponding tools instead of these search commands:
+
+```bash
+solascope index
+sas search "where are database transactions committed"
+sas status
+```
 
 | Command | Purpose |
 | --- | --- |
@@ -159,14 +181,14 @@ The selected mode determines which retrieval channels run. Source checks filter 
 
 ## Models and configuration
 
-Embedding and reranking are disabled by default. Enable either through the user configuration or a project override:
+Cloud embeddings and reranking are the recommended MCP setup. Select each provider, model, endpoint, and credential variable once in the user configuration or a project override. Providers remain `disabled` until configured; normal MCP searches then use them automatically:
 
 | Capability | Providers |
 | --- | --- |
 | Embeddings | `ollama`, `openai`, `remote`, `dashscope`, `siliconflow` |
 | Reranking | `remote`, `openai`, `dashscope`, `siliconflow`, `fastembed` |
 
-HTTP model providers require `privacy.remote_opt_in = true`, except for Ollama on a loopback address. The reranking provider named `openai` supports a vendor-compatible request format; check the service's reranking API before configuring it. Local `fastembed` reranking requires a build with `--features local-rerank`, a compatible ONNX Runtime, and model files.
+`privacy.remote_opt_in` defaults to `true`, allowing configured cloud models without a separate opt-in step. Set it explicitly to `false` to block HTTP model providers, except Ollama on a loopback address. Existing configurations with `false` are not rewritten; enable cloud use once in those settings and restart the service if wanted. The reranking provider named `openai` supports a vendor-compatible request format; check the service's reranking API before configuring it. Local `fastembed` reranking requires a build with `--features local-rerank`, a compatible ONNX Runtime, and model files.
 
 Store API keys in a `.env` beside the configuration file, using variable names such as `DASHSCOPE_API_KEY` and `SILICONFLOW_API_KEY`. The TOML configuration references those names through `api_key_env`. Existing process variables take precedence. Restart a watcher or MCP server after changing `.env`.
 
@@ -174,7 +196,7 @@ CLI diagnostics are also appended to `logs/solascope.log` beside the active conf
 
 The [configuration reference](docs/configuration.md) covers every field, precedence rule, provider protocol, and setup example.
 
-An embedding index is bound to a fingerprint of the provider, model, endpoint, dimensions, normalization, and input template. After changing the embedding setup, rebuild the index:
+An embedding index is bound to a fingerprint of the provider, model, endpoint, dimensions, normalization, and input template. After changing the embedding setup, call MCP `reindex` under index-write authorization. The terminal equivalent is:
 
 ```bash
 solascope index --rebuild
@@ -184,14 +206,13 @@ Changing the reranker or rotating an API key does not require a rebuild. Parser 
 
 ## MCP integration
 
-From the project directory, build an index and start the server:
+The MCP server is the primary entry point for agents. Start it through the client configuration below, or launch it from the project directory:
 
 ```bash
-solascope index
 solascope mcp
 ```
 
-Alternatively, start `solascope mcp` without pre-indexing and authorize an MCP `index` call when requested.
+No CLI pre-indexing step is needed. The agent can create or update the index with MCP `index` under standing index-write authorization, then search through the same connection.
 
 A client configuration can use:
 
@@ -206,11 +227,13 @@ A client configuration can use:
 }
 ```
 
-The server exposes four read-only lookup tools (`search_code`, `find_symbol`, `get_code_context`, and `index_status`) plus `index` and `reindex` for explicitly authorized, one-shot index maintenance. Every tool accepts an optional `root` to select a project directory; omitted or `null` uses the server's startup default, and each project's index defaults to its `.solascope/` directory. MCP indexing applies the project's privacy settings, writer lock, and atomic publication; configured remote embeddings may send source and incur charges. Startup does not create or update an index, and MCP tools do not provide watch mode. Context reads current source without an index. See [MCP integration](docs/mcp.md) for authorization, parameters, reports, and recovery.
+The server exposes four read-only lookup tools (`search_code`, `find_symbol`, `get_code_context`, and `index_status`) plus `index` and `reindex` for one-shot index maintenance. Its initialization instructions and tool descriptions direct agents to use MCP proactively, keep configured cloud retrieval enabled, and reuse standing authorization instead of asking again for every covered call. Host clients still choose tools and enforce permissions; remote-model settings do not grant index-write permission.
+
+Every tool accepts an optional `root` to select a project directory; omitted or `null` uses the server's startup default, and each project's index defaults to its `.solascope/` directory. MCP indexing applies privacy settings, the writer lock, and atomic publication. Startup does not create or update an index, and MCP tools do not provide watch mode. Context reads current source without an index. See [MCP integration](docs/mcp.md) for agent instructions, authorization, parameters, reports, and recovery.
 
 ## Privacy
 
-The built-in defaults use no models and send no code to a model service. Enabling remote embeddings or reranking can send indexed code snippets to the configured provider.
+Configured remote models are allowed by default and may send queries or indexed code snippets to the selected provider and incur charges. No provider is selected or called until configured. To block remote models explicitly, set `privacy.remote_opt_in = false`; use `mode: "lexical"` with `rerank: false` for a model-free MCP search.
 
 Source access stays within the project root and follows ignore rules. Sensitive paths, including `.env` files, private keys, and credential directories, are always excluded from indexing and source-context reads. API keys are referenced by environment-variable name and redacted from application diagnostics. Endpoints cannot contain credentials, query strings, or fragments; model HTTP clients do not follow redirects.
 

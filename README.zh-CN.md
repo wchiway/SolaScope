@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文
 
-本地优先的代码搜索工具，将自然语言问题、符号名、关键词或报错信息定位到文件、符号和代码行。可以通过 `solascope` / `sas` 命令行使用，也可以通过 MCP 服务接入助手。
+面向编码 Agent 的 MCP 优先代码搜索工具，将自然语言问题、符号名、关键词或报错信息定位到文件、符号和代码行，无需通过 Shell 调用搜索 CLI。MCP 是 Agent 的主要入口；`solascope` / `sas` 用于安装、诊断、持续监听和终端操作。
 
-SolaScope 无需模型即可运行。默认使用 SQLite FTS5 和符号检索，也可独立启用 Embedding 与重排。
+一次配置云端 Embedding 和重排后，MCP 搜索默认使用混合检索并自动调用已配置的服务。远程模型默认允许，显式隐私限制始终有效。工具不会自动选择供应商或凭据；没有模型时仍可使用本地词法和符号检索。
 
 - **增量索引**：只重新解析变化的文件，只为未命中缓存的输入请求向量。
 - **源码定位**：结果包含相对路径、符号、行区间和片段；源码变化后标记 `stale`。
@@ -12,7 +12,7 @@ SolaScope 无需模型即可运行。默认使用 SQLite FTS5 和符号检索，
 - **独立模型配置**：Embedding 与重排分别选择服务，支持 Ollama、OpenAI 兼容接口、百炼 DashScope、硅基流动，以及可选的本地 ONNX 重排。
 - **共用检索引擎**：CLI、MCP 和评测工具使用同一套索引与检索实现。
 
-当前版本：**0.1.1**。已验证范围见[支持与限制](docs/implementation-status.md)。详细文档使用英文。
+已发布版本：**0.1.1**。本文的 MCP 优先指引与远程模型默认允许是源码变更，已发布的 0.1.1 二进制仍使用旧默认值；新版发布前需构建此源码使用。已验证范围见[支持与限制](docs/implementation-status.md)。详细文档使用英文。
 
 ## 架构概览
 
@@ -85,16 +85,30 @@ cargo build --release --locked -p solascope-cli --bins
 
 产物位于 `target/release/`。`solascope` 和 `sas` 的命令、参数及输出一致。
 
-## 快速开始
+## 快速开始：Agent 使用 MCP
 
-在需要搜索的项目目录中运行：
+一次创建用户配置，再按[供应商示例](docs/configuration.md#examples)配置需要的云端 Embedding 和重排：
 
 ```bash
 solascope init
-solascope index
-sas search "where are database transactions committed"
-sas status
 ```
+
+在编码客户端配置 MCP 服务：
+
+```json
+{
+  "mcpServers": {
+    "solascope": {
+      "command": "solascope",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Agent 应直接调用 MCP：用 `index_status` 检查项目，用 `index` 建立或更新索引，用 `search_code` 发现代码，再用 `get_code_context` 核验源码。普通搜索传入 `{ "query": "where are database transactions committed" }` 即可；省略 `mode` 和 `rerank`，自动使用已配置的混合检索与云端模型。已知定义名时使用 `find_symbol`。
+
+需要自主调用时，在宿主客户端一次设置 SolaScope 工具权限，并按需包含索引写入。持续授权覆盖的调用无需重复确认模型使用。SolaScope 无法绕过宿主权限弹窗；详见[Agent 流程与持续授权](docs/mcp.md#agent-workflow-and-standing-authorization)。
 
 `init` 创建用户配置，已有文件保持不变：
 
@@ -122,9 +136,17 @@ solascope ignore
 solascope index --watch
 ```
 
-结果包含项目相对路径、从 1 开始的行区间、可用的符号名、分数和源码片段。源码修改后重新执行 `index`，或保持监听进程运行。
+结果包含项目相对路径、从 1 开始的行区间、可用的符号名、分数和源码片段。源码修改后调用 MCP `index`，或保持监听进程运行。
 
 ## 命令行
+
+CLI 用于终端操作和 MCP 尚未提供的功能。已有 MCP 连接的 Agent 应调用对应工具，而不是执行下面的搜索命令：
+
+```bash
+solascope index
+sas search "where are database transactions committed"
+sas status
+```
 
 | 命令 | 用途 |
 | --- | --- |
@@ -159,14 +181,14 @@ solascope index --watch
 
 ## 模型与配置
 
-Embedding 和重排默认禁用，可通过用户配置或项目覆盖启用：
+推荐为 MCP 配置云端 Embedding 和重排。在用户配置或项目覆盖中一次选定各自的 provider、模型、endpoint 和凭据变量；配置前 provider 保持 `disabled`，配置后普通 MCP 搜索自动调用：
 
 | 能力 | provider |
 | --- | --- |
 | Embedding | `ollama`、`openai`、`remote`、`dashscope`、`siliconflow` |
 | 重排 | `remote`、`openai`、`dashscope`、`siliconflow`、`fastembed` |
 
-除回环地址的 Ollama 外，HTTP 模型服务均要求 `privacy.remote_opt_in = true`。重排的 `openai` provider 使用供应商兼容请求格式，配置前需核对该服务的重排 API。本地 `fastembed` 重排需要用 `--features local-rerank` 编译，并准备兼容的 ONNX Runtime 和模型文件。
+`privacy.remote_opt_in` 默认 `true`，已配置的云端模型无需再单独启用。显式设为 `false` 可阻止 HTTP 模型服务，回环地址的 Ollama 除外。已有配置中的 `false` 不会被改写；需要云端时一次修改该设置并重启服务。重排的 `openai` provider 使用供应商兼容请求格式，配置前需核对该服务的重排 API。本地 `fastembed` 重排需要用 `--features local-rerank` 编译，并准备兼容的 ONNX Runtime 和模型文件。
 
 API Key 可放在配置文件同目录的 `.env` 中，例如 `DASHSCOPE_API_KEY` 和 `SILICONFLOW_API_KEY`。TOML 通过 `api_key_env` 引用变量名，已有进程环境变量优先。修改 `.env` 后应重启监听进程或 MCP 服务。
 
@@ -174,7 +196,7 @@ CLI 诊断日志同时追加到实际配置目录下的 `logs/solascope.log`。�
 
 全部字段、优先级、服务协议和示例见[配置文档](docs/configuration.md)。
 
-向量索引绑定 provider、模型、endpoint、维度、归一化和输入模板组成的指纹。修改 Embedding 配置后重建索引：
+向量索引绑定 provider、模型、endpoint、维度、归一化和输入模板组成的指纹。修改 Embedding 配置后，在索引写入授权下调用 MCP `reindex`。终端等价命令为：
 
 ```bash
 solascope index --rebuild
@@ -184,14 +206,13 @@ solascope index --rebuild
 
 ## MCP 接入
 
-在项目目录内建立索引并启动服务：
+MCP 服务是 Agent 的主要入口。通过下面的客户端配置启动，或在项目目录运行：
 
 ```bash
-solascope index
 solascope mcp
 ```
 
-也可以不预先建立索引，直接运行 `solascope mcp`，并在客户端请求时授权调用 MCP `index` 工具。
+无需先用 CLI 建立索引。Agent 可在持续索引写入授权下调用 MCP `index`，随后通过同一连接进行检索。
 
 客户端配置示例：
 
@@ -206,11 +227,13 @@ solascope mcp
 }
 ```
 
-服务提供四个只读检索工具（`search_code`、`find_symbol`、`get_code_context` 和 `index_status`），以及用于显式授权、单次索引维护的 `index` 和 `reindex`。每个工具都可通过可选 `root` 选择项目目录；省略或传入 `null` 时使用服务启动默认项目，各项目索引默认位于 `.solascope/`。MCP 索引操作遵循项目隐私设置、写入锁和原子发布；配置的远程 Embedding 可能发送源码并产生费用。服务启动时不会写入索引，也不提供监听模式。上下文工具无需索引即可读取当前源码。授权、参数、报告和恢复方式见 [MCP 文档](docs/mcp.md)。
+服务提供四个只读检索工具（`search_code`、`find_symbol`、`get_code_context` 和 `index_status`），以及单次索引维护工具 `index` 和 `reindex`。初始化指引和工具描述要求 Agent 主动优先使用 MCP、保持已配置云端检索开启，并复用持续授权，而不是为每次已授权调用重复询问。工具选择和权限仍由宿主客户端控制；远程模型设置不等同于索引写入授权。
+
+每个工具都可通过可选 `root` 选择项目目录；省略或传入 `null` 时使用服务启动默认项目，各项目索引默认位于 `.solascope/`。MCP 索引操作遵循隐私设置、写入锁和原子发布。服务启动时不会写入索引，也不提供监听模式。上下文工具无需索引即可读取当前源码。Agent 指引、授权、参数、报告和恢复方式见 [MCP 文档](docs/mcp.md)。
 
 ## 隐私
 
-内置默认配置不使用模型，不向模型服务发送代码。启用远程 Embedding 或重排后，可能向已配置的服务发送索引中的代码片段。
+已配置的远程模型默认允许调用，可能向选定服务发送查询或索引中的代码片段并产生费用；未配置前不会选择或调用供应商。需要明确阻止远程模型时设置 `privacy.remote_opt_in = false`；单次无模型 MCP 搜索使用 `mode: "lexical"` 和 `rerank: false`。
 
 源码读取限定在项目根内并遵循忽略规则。`.env`、私钥和凭据目录等敏感路径始终禁止索引和上下文读取。API Key 通过环境变量名引用，并在应用诊断中脱敏。endpoint 不允许携带凭据、查询串或 fragment；模型 HTTP 客户端不跟随重定向。
 

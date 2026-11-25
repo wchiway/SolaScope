@@ -100,7 +100,8 @@ section!(IndexConfig {
     snapshot_retention: usize = 2,
 });
 section!(PrivacyConfig {
-    remote_opt_in: bool = false,
+    /// Allow configured remote models by default; an explicit false blocks them.
+    remote_opt_in: bool = true,
     sensitive_path_patterns: Vec<String> = vec![],
     symlink_policy: String = "skip".into(),
     allow_external_paths: bool = false,
@@ -700,7 +701,8 @@ fn global_config_path() -> Result<PathBuf> {
 }
 
 /// Create user defaults without binding subsequent commands to this directory.
-/// Existing configurations are never truncated and providers stay disabled.
+/// Existing configurations are never truncated. Providers must be configured;
+/// configured remote models are allowed unless explicitly disabled.
 pub fn write_default_config(directory: &Path) -> Result<PathBuf> {
     fs::create_dir_all(directory)?;
     let directory = fs::canonicalize(directory)?;
@@ -722,7 +724,7 @@ pub fn write_default_config(directory: &Path) -> Result<PathBuf> {
         options.mode(0o600);
     }
     let mut file = options.open(&path)?;
-    file.write_all(b"# User defaults; project root and index directory are determined per command.\n# Models are disabled. API keys belong in the neighboring .env or process environment.\n")?;
+    file.write_all(b"# User defaults; project root and index directory are determined per command.\n# Configure cloud embedding and reranking providers once for MCP search.\n# Configured remote models are allowed by default and may send source and incur charges.\n# Set privacy.remote_opt_in = false to block remote models.\n# Providers remain disabled until configured; API keys belong in the neighboring .env or process environment.\n")?;
     file.write_all(body.as_bytes())?;
     file.sync_all()?;
     Ok(path)
@@ -843,7 +845,7 @@ mod tests {
     fn defaults_and_atomic_init_preserve_existing_file() {
         let root = tempdir().unwrap();
         let config = Config::default_for_root(root.path()).unwrap();
-        assert!(!config.privacy.remote_opt_in);
+        assert!(config.privacy.remote_opt_in);
         assert!(!config.privacy.allow_external_paths);
         assert!(!config.rerank.allow_model_download);
         assert_eq!(config.embedding.provider, "disabled");
@@ -854,12 +856,17 @@ mod tests {
         );
         let path = write_default_config(root.path()).unwrap();
         let first = fs::read(&path).unwrap();
+        let template = std::str::from_utf8(&first).unwrap();
+        assert!(template.contains("Configured remote models are allowed by default"));
+        assert!(template.contains("may send source and incur charges"));
+        assert!(template.contains("privacy.remote_opt_in = false"));
         assert!(write_default_config(root.path()).is_err());
         assert_eq!(first, fs::read(&path).unwrap());
-        assert_eq!(
-            load(root.path(), None, &[]).unwrap().embedding.provider,
-            "disabled"
-        );
+        let loaded = load(root.path(), None, &[]).unwrap();
+        assert_eq!(loaded.embedding.provider, "disabled");
+        assert_eq!(loaded.rerank.provider, "disabled");
+        assert!(loaded.privacy.remote_opt_in);
+        assert_eq!(loaded.search.mode, SearchMode::Hybrid);
     }
 
     #[test]
@@ -1059,9 +1066,10 @@ mod tests {
     }
 
     #[test]
-    fn remote_providers_and_non_loopback_ollama_require_opt_in() {
+    fn explicit_remote_disable_blocks_cloud_but_allows_loopback_ollama() {
         let root = tempdir().unwrap();
         let mut config = Config::default_for_root(root.path()).unwrap();
+        config.privacy.remote_opt_in = false;
         config.embedding.provider = "ollama".into();
         for address in [
             "http://127.0.0.1:11434",
@@ -1149,16 +1157,16 @@ mod tests {
     }
 
     #[test]
-    fn cloud_provider_names_are_valid_but_never_bypass_remote_consent() {
+    fn configured_cloud_providers_use_defaults_and_honor_explicit_disable() {
         let root = tempdir().unwrap();
         for provider in ["openai", "remote", "dashscope", "siliconflow"] {
             let mut config = Config::default_for_root(root.path()).unwrap();
             config.embedding.provider = provider.into();
             config.embedding.model = "configured-model".into();
             config.embedding.endpoint = "http://127.0.0.1:9000/v1".into();
-            assert!(matches!(config.validate(), Err(Error::Privacy(_))));
-            config.privacy.remote_opt_in = true;
             config.validate().unwrap();
+            config.privacy.remote_opt_in = false;
+            assert!(matches!(config.validate(), Err(Error::Privacy(_))));
             config.embedding.endpoint.clear();
             assert!(matches!(config.validate(), Err(Error::Config(_))));
 
@@ -1166,9 +1174,9 @@ mod tests {
             config.rerank.provider = provider.into();
             config.rerank.model = "configured-reranker".into();
             config.rerank.endpoint = "http://127.0.0.1:9000/rerank".into();
-            assert!(matches!(config.validate(), Err(Error::Privacy(_))));
-            config.privacy.remote_opt_in = true;
             config.validate().unwrap();
+            config.privacy.remote_opt_in = false;
+            assert!(matches!(config.validate(), Err(Error::Privacy(_))));
             config.rerank.endpoint.clear();
             assert!(matches!(config.validate(), Err(Error::Config(_))));
         }

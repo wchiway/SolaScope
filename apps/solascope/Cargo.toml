@@ -6,7 +6,7 @@ license.workspace = true
 license-file.workspace = true
 repository.workspace = true
 readme.workspace = true
-description = "Local-first code search CLI and MCP server with lexical, symbol, and semantic retrieval"
+description = "MCP-first code search with cloud embeddings, reranking, and a companion CLI"
 default-run = "solascope"
 
 [lib]
