@@ -1,5 +1,5 @@
-//! Source discovery and context reads share the same root, ignore, size and
-//! privacy rules. Capability-relative opens keep source reads inside the root
+//! Source discovery and context reads share root, ignore and privacy rules.
+//! Context reads have independent scan and response budgets. Capability-relative opens keep source reads inside the root
 //! even when another process replaces a directory with a symlink during a scan.
 use cap_std::{ambient_authority, fs::Dir};
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -21,6 +21,9 @@ use std::{
     },
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver};
+
+mod context;
+pub use context::{read_context, ContextReadOptions, ContextSource};
 
 #[derive(Debug)]
 pub struct ScanResult {

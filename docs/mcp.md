@@ -144,8 +144,30 @@ Matching prefers exact names, prefixes, substrings, then limited spelling correc
 | `path` | string, required | Project-relative source path |
 | `start_line`, `end_line` | integer | Inclusive range, starting at 1 |
 | `line`, `before`, `after` | integer | Center line and surrounding lines; an alternative to the explicit range |
+| `max_bytes` | integer | Positive compact-response JSON budget; defaults to `context.default_max_bytes` and cannot exceed `context.max_response_bytes` |
+| `max_lines` | integer | Optional positive per-page line budget; cannot exceed a configured `context.max_lines` |
+| `overflow` | string | `error` or `paginate`; omitted uses `context.overflow` (`error` by default) |
+| `expected_revision` | string | Full-source lowercase SHA-256 from a previous page; rejects continuation if the source changed |
 
-Returns `relative_path`, `start_line`, `end_line`, and `lines` (an array of `{ "line": 1, "text": "..." }`) from the current source file without requiring an index. Line numbers are 1-based and inclusive. Explicit ranges and center lines must lie within the file; before/after context is clipped at file boundaries. Requests exceeding the 200-line / 64-KiB bounds return an error; content is not silently truncated. Reads are subject to ignore and sensitive-path rules. Rejects `..`, absolute paths, Windows drive/UNC escapes, and symlinks outside the root. Include rules cannot override sensitive-path exclusions.
+Returns the original `relative_path`, `start_line`, `end_line`, and `lines` (an array of `{ "line": 1, "text": "..." }`), plus `complete`, `stop_reason`, `next_start_line`, `requested_end_line`, and `source_revision`. No index is required. Line numbers are 1-based and inclusive; explicit ranges and center lines must lie within the file, while surrounding context is clipped at file boundaries. There is no fixed 200-line ceiling. Output and scan budgets are configured separately from the indexing file-size threshold; see [context configuration](configuration.md#context).
+
+With `overflow: "error"`, an oversized range fails rather than being silently truncated. With `overflow: "paginate"`, the result contains whole lines, `complete: false`, `stop_reason: "response_budget"` or `"line_budget"`, and a continuation position. A complete response has null `stop_reason` and `next_start_line`. `complete` refers to the requested range, not the whole file. For example:
+
+```json
+{
+  "path": "src/large.rs",
+  "start_line": 100,
+  "end_line": 1500,
+  "max_bytes": 131072,
+  "overflow": "paginate"
+}
+```
+
+Continue by using the returned `next_start_line` as `start_line`, the returned `requested_end_line` as `end_line`, and `source_revision` as `expected_revision`, with the same selected project, budget, and `overflow: "paginate"`. No server-side cursor is needed. A changed revision returns error reason `source_changed`; restart from current source rather than joining different versions.
+
+The byte budget includes compact JSON escaping, line numbers, and pagination metadata, not token counts. MCP's JSON-RPC envelope and existing text/structured representations add transport overhead. A single line that cannot fit with its metadata fails with reason `line_exceeds_budget`, never an empty non-progressing page. Other resource error reasons are `response_budget`, `scan_budget`, `read_timeout`, and `readers_busy`; errors retain `message` and `exit_code` and add a nullable `reason`.
+
+Reads remain subject to ignore and sensitive-path rules. They reject `..`, absolute paths, Windows drive/UNC escapes, and symlinks outside the root; include rules cannot override sensitive-path exclusions. The whole file is streamed and validated before returning source, including private-key markers outside the requested range. Scan/deadline exhaustion never returns unchecked source. Cancellation is checked during the read loop, but a blocked kernel IO operation cannot be forcibly interrupted by the cooperative deadline.
 
 ### index_status
 

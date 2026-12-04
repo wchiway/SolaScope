@@ -157,13 +157,15 @@ sas status
 | `index [path] --watch` | Index once, then watch for changes; `--no-watch` overrides `index.watch` |
 | `search <query>` | Search code with optional embeddings and reranking |
 | `symbol <name> [--kind K]` | Find definitions by exact, prefix, substring, or limited fuzzy matching |
-| `context <path>[:line]` | Read current source, up to 200 lines or 64 KiB |
+| `context <path>[:line]` | Read current source with configurable byte/optional line budgets and explicit pagination |
 | `status` | Show the index generation, counts, relocated vectors, and model fingerprint |
 | `watch [path] [--probe]` | Watch and incrementally update an index |
 | `mcp [--probe]` | Start the stdio MCP server; lookup tools are read-only, with explicit index maintenance tools |
 | `doctor [--models] [--prune-cache]` | Check configuration and index consistency, probe models, or prune unused cache entries |
 
 Common options include `--root`, `--config`, `--json`, `--limit` (1–100), `--mode lexical|semantic|hybrid`, `--path`, `--no-rerank`, and `--verbose`.
+
+Context reads have no fixed 200-line limit. Use `sas context src/large.rs --start 1 --end 1000 --max-bytes 131072 --overflow paginate --json`; continue with the returned `next_start_line`, `requested_end_line`, and `--expected-revision <source_revision>`. `--max-lines` optionally tightens the page size. Server ceilings and the default complete-or-error behavior are controlled by [context configuration](docs/configuration.md#context).
 
 - `lexical` retrieves from FTS5.
 - `semantic` retrieves from vectors and requires an embedding provider.

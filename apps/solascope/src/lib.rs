@@ -334,7 +334,7 @@ fn report_error(error: Error, json_output: bool) -> i32 {
     if json_output {
         eprintln!(
             "{}",
-            json!({ "error": { "message": error.to_string(), "exit_code": code } })
+            json!({ "error": { "message": error.to_string(), "exit_code": code, "reason": error.reason() } })
         );
     } else {
         eprintln!("error: {error}");
@@ -388,6 +388,10 @@ fn emit_context(response: &ContextResponse, json_output: bool) -> Result<()> {
             "{}:{}: {}",
             response.relative_path, line.line, line.text
         )?;
+    }
+    if let Some(next) = response.next_start_line {
+        writeln!(output, "[partial page: next_start_line={next}, end_line={}, expected_revision={}; use --overflow paginate to continue]",
+            response.requested_end_line, response.source_revision)?;
     }
     Ok(())
 }

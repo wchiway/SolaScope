@@ -92,6 +92,16 @@ section!(SearchConfig {
     limit: usize = 10,
     semantic_fail_open: bool = true,
 });
+section!(ContextConfig {
+    default_max_bytes: usize = 65_536,
+    max_response_bytes: usize = 1_048_576,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_lines: Option<usize> = None,
+    max_scan_bytes: u64 = 67_108_864,
+    read_timeout_ms: u64 = 3_000,
+    max_concurrent_reads: usize = 4,
+    overflow: String = "error".into(),
+});
 section!(IndexConfig {
     watch: bool = false,
     debounce_ms: u64 = 300,
@@ -161,6 +171,7 @@ pub struct Config {
     pub embedding: EmbeddingConfig,
     pub rerank: RerankConfig,
     pub search: SearchConfig,
+    pub context: ContextConfig,
     pub index: IndexConfig,
     pub privacy: PrivacyConfig,
     pub log: LogConfig,
@@ -272,6 +283,19 @@ impl Config {
             &["off", "error", "warn", "info", "debug", "trace"],
             "log.level",
         )?;
+        one_of(
+            &self.context.overflow,
+            &["error", "paginate"],
+            "context.overflow",
+        )?;
+        if self.context.max_lines == Some(0) {
+            return Err(invalid("context.max_lines must be positive"));
+        }
+        if self.context.default_max_bytes > self.context.max_response_bytes {
+            return Err(invalid(
+                "context.default_max_bytes must not exceed context.max_response_bytes",
+            ));
+        }
         self.embedding.validate_rate_limits()?;
         one_of(
             &self.embedding.fingerprint_policy,
@@ -317,6 +341,20 @@ impl Config {
                 self.search.rerank_candidates as u64,
             ),
             ("search.limit", self.search.limit as u64),
+            (
+                "context.default_max_bytes",
+                self.context.default_max_bytes as u64,
+            ),
+            (
+                "context.max_response_bytes",
+                self.context.max_response_bytes as u64,
+            ),
+            ("context.max_scan_bytes", self.context.max_scan_bytes),
+            ("context.read_timeout_ms", self.context.read_timeout_ms),
+            (
+                "context.max_concurrent_reads",
+                self.context.max_concurrent_reads as u64,
+            ),
             (
                 "index.max_concurrent_jobs",
                 self.index.max_concurrent_jobs as u64,
@@ -535,11 +573,12 @@ fn environment_layer(
         // Optional fields are omitted by TOML serialization; recognize their
         // environment spellings explicitly so values still receive strict typing.
         let is_path = parts[0] == "rerank" && parts[1] == "cache_dir";
-        let optional_number = parts[0] == "embedding"
+        let optional_number = (parts[0] == "embedding"
             && matches!(
                 parts[1].as_str(),
                 "requests_per_minute" | "tokens_per_minute"
-            );
+            ))
+            || (parts[0] == "context" && parts[1] == "max_lines");
         let value = match field_default {
             Some(toml::Value::String(_)) => toml::Value::String(raw.clone()),
             None if is_path => toml::Value::String(raw.clone()),
@@ -1494,5 +1533,183 @@ mod tests {
             let error = load(root.path(), None, &[(name, raw)]).unwrap_err();
             assert!(!format!("{error:?} {error}").contains(raw));
         }
+    }
+
+    #[test]
+    fn context_defaults_and_serialization_preserve_optional_line_limits() {
+        let root = tempdir().unwrap();
+        let mut config = load(root.path(), None, &[]).unwrap();
+        assert_eq!(config.context.default_max_bytes, 65_536);
+        assert_eq!(config.context.max_response_bytes, 1_048_576);
+        assert_eq!(config.context.max_lines, None);
+        assert_eq!(config.context.max_scan_bytes, 67_108_864);
+        assert_eq!(config.context.read_timeout_ms, 3_000);
+        assert_eq!(config.context.max_concurrent_reads, 4);
+        assert_eq!(config.context.overflow, "error");
+
+        let serialized = toml::to_string(&config).unwrap();
+        let value: toml::Value = toml::from_str(&serialized).unwrap();
+        assert!(value["context"].get("max_lines").is_none());
+        let roundtrip: Config = toml::from_str(&serialized).unwrap();
+        assert_eq!(roundtrip.context.max_lines, None);
+        roundtrip.validate().unwrap();
+
+        config.context.max_lines = Some(250);
+        config.context.overflow = "paginate".into();
+        let serialized = toml::to_string(&config).unwrap();
+        let value: toml::Value = toml::from_str(&serialized).unwrap();
+        assert_eq!(value["context"]["max_lines"].as_integer(), Some(250));
+        let roundtrip: Config = toml::from_str(&serialized).unwrap();
+        assert_eq!(roundtrip.context.max_lines, Some(250));
+        assert_eq!(roundtrip.context.overflow, "paginate");
+        roundtrip.validate().unwrap();
+    }
+
+    #[test]
+    fn context_settings_obey_toml_dotenv_and_process_layer_precedence() {
+        let root = tempdir().unwrap();
+        let settings = tempdir().unwrap();
+        let global = settings.path().join("user.toml");
+        fs::write(
+            &global,
+            "[context]\ndefault_max_bytes=1000\nmax_response_bytes=2000000\nmax_lines=11\nmax_scan_bytes=90000000\nread_timeout_ms=5000\nmax_concurrent_reads=8\noverflow='paginate'\n",
+        )
+        .unwrap();
+        let user = load(root.path(), Some(&global), &[]).unwrap();
+        assert_eq!(user.context.default_max_bytes, 1_000);
+        assert_eq!(user.context.max_lines, Some(11));
+        assert_eq!(user.context.max_response_bytes, 2_000_000);
+        assert_eq!(user.context.max_scan_bytes, 90_000_000);
+        assert_eq!(user.context.read_timeout_ms, 5_000);
+        assert_eq!(user.context.max_concurrent_reads, 8);
+        assert_eq!(user.context.overflow, "paginate");
+
+        fs::write(
+            settings.path().join(".env"),
+            "SOLASCOPE__CONTEXT__DEFAULT_MAX_BYTES=1200\nSOLASCOPE__CONTEXT__MAX_LINES=12\n",
+        )
+        .unwrap();
+        let user_dotenv = load(root.path(), Some(&global), &[]).unwrap();
+        assert_eq!(user_dotenv.context.default_max_bytes, 1_200);
+        assert_eq!(user_dotenv.context.max_lines, Some(12));
+
+        fs::write(
+            root.path().join(".solascope.toml"),
+            "[context]\ndefault_max_bytes=2100\nmax_lines=21\nread_timeout_ms=6000\n",
+        )
+        .unwrap();
+        let project = load(root.path(), Some(&global), &[]).unwrap();
+        assert_eq!(project.context.default_max_bytes, 2_100);
+        assert_eq!(project.context.max_lines, Some(21));
+        assert_eq!(project.context.read_timeout_ms, 6_000);
+        assert_eq!(project.context.max_response_bytes, 2_000_000);
+
+        fs::write(
+            root.path().join(".env"),
+            "SOLASCOPE__CONTEXT__DEFAULT_MAX_BYTES=2200\nSOLASCOPE__CONTEXT__MAX_LINES=22\n",
+        )
+        .unwrap();
+        let project_dotenv = load(root.path(), Some(&global), &[]).unwrap();
+        assert_eq!(project_dotenv.context.default_max_bytes, 2_200);
+        assert_eq!(project_dotenv.context.max_lines, Some(22));
+
+        let process = load(
+            root.path(),
+            Some(&global),
+            &[
+                ("SOLASCOPE__CONTEXT__DEFAULT_MAX_BYTES", "3100"),
+                ("SOLASCOPE__CONTEXT__MAX_LINES", "31"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(process.context.default_max_bytes, 3_100);
+        assert_eq!(process.context.max_lines, Some(31));
+        assert_eq!(process.context.read_timeout_ms, 6_000);
+        assert_eq!(process.context.overflow, "paginate");
+    }
+
+    #[test]
+    fn context_environment_overrides_load_every_field_without_toml_settings() {
+        let root = tempdir().unwrap();
+        let config = load(
+            root.path(),
+            None,
+            &[
+                ("SOLASCOPE__CONTEXT__DEFAULT_MAX_BYTES", "128000"),
+                ("SOLASCOPE__CONTEXT__MAX_RESPONSE_BYTES", "256000"),
+                ("SOLASCOPE__CONTEXT__MAX_LINES", "500"),
+                ("SOLASCOPE__CONTEXT__MAX_SCAN_BYTES", "100000000"),
+                ("SOLASCOPE__CONTEXT__READ_TIMEOUT_MS", "7000"),
+                ("SOLASCOPE__CONTEXT__MAX_CONCURRENT_READS", "10"),
+                ("SOLASCOPE__CONTEXT__OVERFLOW", "paginate"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(config.context.default_max_bytes, 128_000);
+        assert_eq!(config.context.max_response_bytes, 256_000);
+        assert_eq!(config.context.max_lines, Some(500));
+        assert_eq!(config.context.max_scan_bytes, 100_000_000);
+        assert_eq!(config.context.read_timeout_ms, 7_000);
+        assert_eq!(config.context.max_concurrent_reads, 10);
+        assert_eq!(config.context.overflow, "paginate");
+    }
+
+    #[test]
+    fn context_rejects_invalid_budgets_overflow_and_environment_types() {
+        let root = tempdir().unwrap();
+        for setting in [
+            "default_max_bytes=0",
+            "max_response_bytes=0",
+            "max_lines=0",
+            "max_scan_bytes=0",
+            "read_timeout_ms=0",
+            "max_concurrent_reads=0",
+            "default_max_bytes=1048577",
+            "default_max_bytes=2\nmax_response_bytes=1",
+            "max_lines=-1",
+            "max_scan_bytes=-1",
+            "read_timeout_ms=-1",
+            "max_concurrent_reads=-1",
+            "max_lines=true",
+            "overflow='truncate'",
+            "overflow='PAGINATE'",
+            "unknown_budget=1",
+        ] {
+            fs::write(
+                root.path().join(".solascope.toml"),
+                format!("[context]\n{setting}\n"),
+            )
+            .unwrap();
+            assert!(load(root.path(), None, &[]).is_err(), "accepted {setting}");
+        }
+        fs::write(root.path().join(".solascope.toml"), "[context]\n").unwrap();
+        for field in [
+            "DEFAULT_MAX_BYTES",
+            "MAX_RESPONSE_BYTES",
+            "MAX_LINES",
+            "MAX_SCAN_BYTES",
+            "READ_TIMEOUT_MS",
+            "MAX_CONCURRENT_READS",
+        ] {
+            let name = format!("SOLASCOPE__CONTEXT__{field}");
+            for raw in ["0", "-1", "true", "1.5", "\"8\"", "not-a-number-secret"] {
+                let error = load(root.path(), None, &[(&name, raw)]).unwrap_err();
+                assert!(!format!("{error:?} {error}").contains("not-a-number-secret"));
+            }
+        }
+        for (name, raw) in [
+            ("SOLASCOPE__CONTEXT__OVERFLOW", "truncate"),
+            ("SOLASCOPE__CONTEXT__UNKNOWN_BUDGET", "1"),
+            ("SOLASCOPE__CONTEXT__DEFAULT_MAX_BYTES", "1048577"),
+        ] {
+            assert!(load(root.path(), None, &[(name, raw)]).is_err());
+        }
+
+        fs::write(
+            root.path().join(".solascope.toml"),
+            "[context]\ndefault_max_bytes=1\nmax_response_bytes=1\nmax_lines=1\nmax_scan_bytes=1\nread_timeout_ms=1\nmax_concurrent_reads=1\n",
+        )
+        .unwrap();
+        load(root.path(), None, &[]).unwrap();
     }
 }

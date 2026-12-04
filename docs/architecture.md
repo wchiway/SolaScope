@@ -93,6 +93,12 @@ If enabled by configuration, hybrid queries fall back to lexical and symbol retr
 
 `SearchResponse.timings` reports embedding, reranking, remaining local retrieval, and total wall-clock milliseconds. Local retrieval includes fusion and source checks as well as SQL. Query-vector cache hits set `embedding_ms = 0`, so warm-cache timings do not measure model inference latency.
 
+## Context reads
+
+Engine resolves configured response budgets for both CLI and MCP, independently of `project.max_file_size`. There is no fixed line ceiling; `context.max_lines` is optional. Compact JSON size accounting includes escaped source, line numbers, and pagination metadata. Whole-line pages report completeness, continuation positions, and a full-source SHA-256 revision; continuation can require that revision. Complete-or-error remains the default.
+
+Scanner opens through the same capability-confined directory and applies the existing path/ignore/sensitive policies. It scans with fixed-size blocks, incrementally validates UTF-8, binary controls, and full-file private-key markers, and retains only bounded page candidates. Thus large files do not require a whole-file string or all-lines vector, but every page still validates the complete file. Independent scan-byte and cooperative deadline limits prevent unchecked partial output. Engine clones share an active-read counter; excess concurrency fails immediately. Cancellation is checked inside the scanning loop; a kernel-blocked IO operation is not forcibly interrupted. There is no line-offset or validated-file cache yet.
+
 ## SQLite and migrations
 
 SQLite uses WAL, foreign keys, and a single-writer file lock. Tables include `projects`, `files`, `chunks`, `chunk_fts` (FTS5), `embedding_cache`, `chunk_embeddings`, `index_generations`, `index_jobs`, and `meta` for chunking metadata. Triggers keep FTS rows in sync with chunks in the same transaction.

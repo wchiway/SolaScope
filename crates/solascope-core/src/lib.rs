@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub const EMBEDDING_TEMPLATE_VERSION: &str = "code-v1";
 pub const MAX_RESULTS: usize = 100;
-pub const MAX_CONTEXT_LINES: usize = 200;
-pub const MAX_CONTEXT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -33,8 +31,13 @@ pub enum Error {
     Storage(String),
     #[error("parser error: {0}")]
     Parse(String),
-    #[error("source changed during indexing: {0}; retry the scan")]
+    #[error("source changed during reading or indexing: {0}; retry from the current source")]
     SourceChanged(String),
+    #[error("context budget: {detail}")]
+    ContextLimit {
+        kind: ContextLimitKind,
+        detail: String,
+    },
     #[error("operation cancelled")]
     Cancelled,
     #[error(transparent)]
@@ -44,7 +47,10 @@ pub enum Error {
 impl Error {
     pub fn exit_code(&self) -> i32 {
         match self {
-            Self::Config(_) | Self::InvalidInput(_) | Self::Privacy(_) => 2,
+            Self::Config(_)
+            | Self::InvalidInput(_)
+            | Self::Privacy(_)
+            | Self::ContextLimit { .. } => 2,
             Self::IndexMissing | Self::IndexOutdated(_) => 3,
             Self::ModelUnavailable(_) | Self::ModelIncompatible(_) | Self::Authentication(_) => 4,
             Self::WriterBusy => 5,
@@ -52,10 +58,39 @@ impl Error {
             _ => 1,
         }
     }
+
+    /// Machine-readable reasons for context resource limits and revision changes.
+    pub fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::ContextLimit { kind, .. } => Some(match kind {
+                ContextLimitKind::ResponseBudget => "response_budget",
+                ContextLimitKind::ScanBudget => "scan_budget",
+                ContextLimitKind::ReadTimeout => "read_timeout",
+                ContextLimitKind::ReadersBusy => "readers_busy",
+                ContextLimitKind::LineExceedsBudget => "line_exceeds_budget",
+            }),
+            Self::SourceChanged(_) => Some("source_changed"),
+            _ => None,
+        }
+    }
 }
 
 pub fn hash_bytes(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
+}
+
+/// Incremental source revision hashing without retaining the entire file.
+#[derive(Default)]
+pub struct SourceHasher(Sha256);
+
+impl SourceHasher {
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    pub fn finish(self) -> String {
+        hex::encode(self.0.finalize())
+    }
 }
 
 pub fn hash_text(text: &str) -> String {
@@ -358,6 +393,30 @@ pub struct SearchResponse {
     pub timings: SearchTimings,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextOverflow {
+    Error,
+    Paginate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextStopReason {
+    ResponseBudget,
+    LineBudget,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextLimitKind {
+    ResponseBudget,
+    ScanBudget,
+    ReadTimeout,
+    ReadersBusy,
+    LineExceedsBudget,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ContextRequest {
@@ -367,6 +426,10 @@ pub struct ContextRequest {
     pub line: Option<usize>,
     pub before: usize,
     pub after: usize,
+    pub max_bytes: Option<usize>,
+    pub max_lines: Option<usize>,
+    pub overflow: Option<ContextOverflow>,
+    pub expected_revision: Option<String>,
 }
 
 impl Default for ContextRequest {
@@ -378,7 +441,51 @@ impl Default for ContextRequest {
             line: None,
             before: 10,
             after: 10,
+            max_bytes: None,
+            max_lines: None,
+            overflow: None,
+            expected_revision: None,
         }
+    }
+}
+
+impl ContextRequest {
+    /// Validate shape independently of configurable budgets and file length.
+    pub fn validate(&self) -> Result<()> {
+        validate_relative_path(&self.path)?;
+        match (self.start_line, self.end_line) {
+            (Some(start), Some(end)) if start > 0 && end >= start && self.line.is_none() => {}
+            (None, None) => {
+                if let Some(line) = self.line {
+                    if line == 0 || line.checked_add(self.after).is_none() {
+                        return Err(Error::InvalidInput(
+                            "context center/radius is invalid".into(),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err(Error::InvalidInput(
+                    "context requires a complete ascending range or a center line".into(),
+                ))
+            }
+        }
+        if self.max_bytes == Some(0) || self.max_lines == Some(0) {
+            return Err(Error::InvalidInput(
+                "context budgets must be positive".into(),
+            ));
+        }
+        if self.expected_revision.as_ref().is_some_and(|revision| {
+            revision.len() != 64
+                || !revision
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        }) {
+            return Err(Error::InvalidInput(
+                "expected_revision must be a lowercase SHA-256 hex digest".into(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -394,6 +501,32 @@ pub struct ContextResponse {
     pub start_line: usize,
     pub end_line: usize,
     pub lines: Vec<ContextLine>,
+    pub complete: bool,
+    pub stop_reason: Option<ContextStopReason>,
+    pub next_start_line: Option<usize>,
+    pub requested_end_line: usize,
+    pub source_revision: String,
+}
+
+/// Count compact JSON bytes, including escaping, without allocating a JSON copy.
+pub fn json_size(value: &impl Serialize) -> Result<usize> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len())
+                .ok_or_else(|| std::io::Error::other("serialized byte count overflow"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, value)
+        .map_err(|_| Error::InvalidInput("cannot measure serialized context".into()))?;
+    Ok(counter.0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -90,30 +90,41 @@ struct SymbolParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ContextParams {
-    /// Project directory; omit to use the startup default (normally the current
-    /// directory). Relative roots resolve from the server's working directory.
-    /// Uses this project's .solascope index unless its configuration overrides it.
+    /// Project directory; omitted uses the startup default. Relative roots resolve
+    /// from the server's working directory and load that project's configuration.
     #[schemars(length(min = 1, max = 4096))]
     root: Option<String>,
-    /// Current source file relative to the selected root, subject to ignore and
-    /// sensitive-path rules. Does not require an index; use paths from search results.
+    /// Current source path within the selected root; ignore/sensitive rules apply.
     #[schemars(length(min = 1))]
     path: String,
     /// Inclusive range start. Requires end_line and excludes line/before/after.
     #[schemars(range(min = 1))]
     start_line: Option<usize>,
-    /// Inclusive range end; must be >= start_line, with at most 200 lines total.
+    /// Inclusive end, at least start_line. Output is governed by configured budgets.
     #[schemars(range(min = 1))]
     end_line: Option<usize>,
-    /// Center line; defaults to 1 when no range is supplied.
+    /// Center line; defaults to 1 when no explicit range is supplied.
     #[schemars(range(min = 1))]
     line: Option<usize>,
-    /// Lines before center; defaults to 10. Total is limited to 200 lines / 64 KiB.
-    #[schemars(range(min = 0, max = 199))]
+    /// Lines before center; defaults to 10, clipped at the file boundary.
+    #[schemars(range(min = 0))]
     before: Option<usize>,
-    /// Lines after center; defaults to 10. The combined range must fit in 200 lines.
-    #[schemars(range(min = 0, max = 199))]
+    /// Lines after center; defaults to 10, clipped at the file boundary.
+    #[schemars(range(min = 0))]
     after: Option<usize>,
+    /// Compact ContextResponse JSON byte budget; defaults to context.default_max_bytes
+    /// and cannot exceed context.max_response_bytes. MCP wrapping is additional.
+    #[schemars(range(min = 1))]
+    max_bytes: Option<usize>,
+    /// Optional per-page line budget; cannot exceed a configured context.max_lines.
+    #[schemars(range(min = 1))]
+    max_lines: Option<usize>,
+    /// error requires the full range; paginate returns complete lines and a next
+    /// position. Omitted uses context.overflow (error by default).
+    overflow: Option<solascope_core::ContextOverflow>,
+    /// Full-source lowercase SHA-256 from a prior page; changes reject continuation.
+    #[schemars(length(min = 64, max = 64))]
+    expected_revision: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -267,7 +278,7 @@ impl CodeServer {
     }
 
     #[tool(
-        description = "Verify current source after search_code or find_symbol and before making code claims or edits; prefer this MCP tool to CLI context. Works even when the index is missing or stale. Supply an inclusive start_line/end_line pair or a center line with optional before/after. Returns the relative path and current numbered lines, limited to 200 lines and 64 KiB. Root confinement, ignore rules, and sensitive-path exclusions apply. Does not call models.",
+        description = "Verify current source after search_code or find_symbol and before making code claims or edits; prefer this MCP tool to CLI context. Works even when the index is missing or stale. Supply an inclusive start_line/end_line pair or a center line with optional before/after. Returns current numbered lines under configurable byte and optional line budgets. Use overflow=paginate for explicit partial pages and expected_revision for safe continuation; no fixed 200-line limit. Root confinement, ignore rules, and sensitive-path exclusions apply. Does not call models.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<solascope_core::ContextResponse>(),
         annotations(read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
@@ -285,11 +296,12 @@ impl CodeServer {
             Ok(engine) => engine,
             Err(error) => return tool_error(error),
         };
+        let cancel = context.ct.clone();
         tool_result(
             interruptible(
                 context.ct,
                 blocking(move || {
-                    let request = context_request(
+                    let mut request = context_request(
                         params.path,
                         params.start_line,
                         params.end_line,
@@ -297,7 +309,11 @@ impl CodeServer {
                         params.before,
                         params.after,
                     )?;
-                    engine.context(request)
+                    request.max_bytes = params.max_bytes;
+                    request.max_lines = params.max_lines;
+                    request.overflow = params.overflow;
+                    request.expected_revision = params.expected_revision;
+                    engine.context_with_cancel(request, cancel)
                 }),
             )
             .await,
@@ -452,7 +468,7 @@ fn tool_result<T: Serialize>(result: Result<T>) -> CallToolResult {
 
 fn tool_error(error: Error) -> CallToolResult {
     CallToolResult::structured_error(json!({
-        "error": { "message": error.to_string(), "exit_code": error.exit_code() }
+        "error": { "message": error.to_string(), "exit_code": error.exit_code(), "reason": error.reason() }
     }))
 }
 

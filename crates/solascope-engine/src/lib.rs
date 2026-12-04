@@ -1,16 +1,19 @@
 use solascope_config::Config;
 use solascope_core::{
-    project_id, truncate_text, Chunk, ContextLine, ContextRequest, ContextResponse,
-    DiagnosticCheck, DoctorReport, Error, IndexReport, IndexStatus, LexicalIndex, MetadataStore,
-    RankedChunk, RerankDocument, RerankScore, Result, SearchMode, SearchRequest, SearchResponse,
-    SearchResult, SearchTimings, SourceFile, SymbolRequest, VectorIndex, MAX_CONTEXT_BYTES,
-    MAX_CONTEXT_LINES, MAX_RESULTS,
+    json_size, project_id, truncate_text, Chunk, ContextLimitKind, ContextOverflow, ContextRequest,
+    ContextResponse, ContextStopReason, DiagnosticCheck, DoctorReport, Error, IndexReport,
+    IndexStatus, LexicalIndex, MetadataStore, RankedChunk, RerankDocument, RerankScore, Result,
+    SearchMode, SearchRequest, SearchResponse, SearchResult, SearchTimings, SourceFile,
+    SymbolRequest, VectorIndex, MAX_RESULTS,
 };
 use solascope_models::{build_embedding, build_reranker};
 use solascope_parser::ParserOptions;
 use solascope_storage::{CachedEmbedding, FileUpdate, IndexCommit, Store, WriterLock};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -25,6 +28,37 @@ pub struct Engine {
     query_cache: Arc<Mutex<QueryCache>>,
     embedding: EmbeddingCache,
     reranker: RerankerCache,
+    context_reads: Arc<AtomicUsize>,
+}
+
+struct ContextReadGuard(Arc<AtomicUsize>);
+
+impl Drop for ContextReadGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn context_limit(kind: ContextLimitKind, detail: impl Into<String>) -> Error {
+    Error::ContextLimit {
+        kind,
+        detail: detail.into(),
+    }
+}
+
+fn set_context_page(response: &mut ContextResponse, count: usize, reason: ContextStopReason) {
+    response.end_line = response.start_line + count - 1;
+    response.complete = response.end_line == response.requested_end_line;
+    response.stop_reason = if response.complete {
+        None
+    } else {
+        Some(reason)
+    };
+    response.next_start_line = if response.complete {
+        None
+    } else {
+        Some(response.end_line + 1)
+    };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +90,7 @@ impl Engine {
             query_cache: Arc::new(Mutex::new(HashMap::new())),
             embedding: Arc::new(Mutex::new(None)),
             reranker: Arc::new(Mutex::new(None)),
+            context_reads: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -790,68 +825,198 @@ impl Engine {
     }
 
     pub fn context(&self, request: ContextRequest) -> Result<ContextResponse> {
-        solascope_core::validate_relative_path(&request.path)?;
-        if request.before > MAX_CONTEXT_LINES || request.after > MAX_CONTEXT_LINES {
-            return Err(Error::InvalidInput(
-                "context radius exceeds 200 lines".into(),
+        self.context_with_cancel(request, CancellationToken::new())
+    }
+
+    /// The synchronous reader checks cancellation while scanning and validating.
+    pub fn context_with_cancel(
+        &self,
+        request: ContextRequest,
+        cancel: CancellationToken,
+    ) -> Result<ContextResponse> {
+        request.validate()?;
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let config = &self.config.context;
+        let max_bytes = request.max_bytes.unwrap_or(config.default_max_bytes);
+        if max_bytes > config.max_response_bytes {
+            return Err(context_limit(
+                ContextLimitKind::ResponseBudget,
+                format!(
+                    "max_bytes {max_bytes} exceeds context.max_response_bytes {}",
+                    config.max_response_bytes
+                ),
             ));
         }
-        if request.line.is_some() && (request.start_line.is_some() || request.end_line.is_some()) {
-            return Err(Error::InvalidInput(
-                "use either a center line or an explicit range".into(),
-            ));
-        }
-        if request.line.is_some() && request.before + request.after + 1 > MAX_CONTEXT_LINES {
-            return Err(Error::InvalidInput(
-                "context radius exceeds 200 lines".into(),
-            ));
-        }
-        let source = solascope_scanner::read_file(&self.config, &request.path)?;
-        let lines: Vec<&str> = source.content.lines().collect();
-        if lines.is_empty() {
-            return Err(Error::InvalidInput("source file is empty".into()));
-        }
-        let (start, end) = if let Some(line) = request.line {
-            if line == 0 || line > lines.len() {
-                return Err(Error::InvalidInput(
-                    "center line is outside the source file".into(),
+        if let (Some(requested), Some(allowed)) = (request.max_lines, config.max_lines) {
+            if requested > allowed {
+                return Err(context_limit(
+                    ContextLimitKind::ResponseBudget,
+                    format!("max_lines {requested} exceeds context.max_lines {allowed}"),
                 ));
             }
-            (
-                line.saturating_sub(request.before).max(1),
-                line.saturating_add(request.after).min(lines.len()),
-            )
+        }
+        let max_lines = request.max_lines.or(config.max_lines);
+        let overflow = request
+            .overflow
+            .unwrap_or(if config.overflow == "paginate" {
+                ContextOverflow::Paginate
+            } else {
+                ContextOverflow::Error
+            });
+        let mut active = self.context_reads.load(Ordering::Relaxed);
+        loop {
+            if active >= config.max_concurrent_reads {
+                return Err(context_limit(
+                    ContextLimitKind::ReadersBusy,
+                    "context.max_concurrent_reads reached",
+                ));
+            }
+            match self.context_reads.compare_exchange_weak(
+                active,
+                active + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(current) => active = current,
+            }
+        }
+        let _guard = ContextReadGuard(self.context_reads.clone());
+        let start = request
+            .line
+            .map_or(request.start_line.unwrap_or(1), |line| {
+                line.saturating_sub(request.before).max(1)
+            });
+        let requested_end = if let Some(line) = request.line {
+            line.checked_add(request.after)
+                .ok_or_else(|| Error::InvalidInput("context radius overflow".into()))?
         } else {
-            let start = request.start_line.unwrap_or(1);
-            (
-                start,
-                request
-                    .end_line
-                    .unwrap_or_else(|| start.saturating_add(20).min(lines.len())),
-            )
+            request.end_line.unwrap_or_else(|| start.saturating_add(20))
         };
-        if start == 0 || end < start || end > lines.len() || end - start + 1 > MAX_CONTEXT_LINES {
+        let source = solascope_scanner::read_context(
+            &self.config,
+            &request.path,
+            solascope_scanner::ContextReadOptions {
+                start_line: start,
+                end_line: requested_end,
+                max_bytes,
+                max_lines,
+                expected_revision: request.expected_revision,
+            },
+            || cancel.is_cancelled(),
+        )?;
+        if source.total_lines == 0 {
+            return Err(Error::InvalidInput("source file is empty".into()));
+        }
+        if start > source.total_lines
+            || request.line.is_some_and(|line| line > source.total_lines)
+            || (request.end_line.is_some() && requested_end > source.total_lines)
+        {
             return Err(Error::InvalidInput(
-                "context range must be valid and at most 200 lines".into(),
+                "context range is outside the source file".into(),
             ));
         }
-        let selected = &lines[start - 1..end];
-        if selected.iter().map(|line| line.len() + 1).sum::<usize>() > MAX_CONTEXT_BYTES {
-            return Err(Error::InvalidInput("context exceeds 64 KiB".into()));
+        let requested_end = requested_end.min(source.total_lines);
+        if source.lines.is_empty() {
+            return Err(context_limit(ContextLimitKind::LineExceedsBudget, format!(
+                "line {start} cannot fit max_bytes {max_bytes}; source line has at least {} bytes; increase the budget",
+                source.first_omitted_line_bytes.unwrap_or(0)
+            )));
         }
-        Ok(ContextResponse {
+        let mut response = ContextResponse {
             relative_path: source.relative_path,
             start_line: start,
-            end_line: end,
-            lines: selected
-                .iter()
-                .enumerate()
-                .map(|(offset, text)| ContextLine {
-                    line: start + offset,
-                    text: (*text).into(),
-                })
-                .collect(),
-        })
+            end_line: start,
+            lines: Vec::new(),
+            complete: false,
+            stop_reason: None,
+            next_start_line: None,
+            requested_end_line: requested_end,
+            source_revision: source.source_revision,
+        };
+        let lines = source.lines;
+        let mut prefix_sizes = Vec::with_capacity(lines.len() + 1);
+        prefix_sizes.push(0_usize);
+        for (index, line) in lines.iter().enumerate() {
+            let size = json_size(line)?
+                .checked_add(usize::from(index > 0))
+                .and_then(|size| size.checked_add(prefix_sizes[index]))
+                .ok_or_else(|| {
+                    context_limit(ContextLimitKind::ResponseBudget, "JSON size overflow")
+                })?;
+            prefix_sizes.push(size);
+        }
+        let mut low = 0;
+        let mut high = lines.len();
+        // A complete page has smaller metadata than a partial page. Test it
+        // first, then binary-search only the monotonic partial-page sizes.
+        set_context_page(
+            &mut response,
+            high,
+            source
+                .stop_reason
+                .unwrap_or(ContextStopReason::ResponseBudget),
+        );
+        if json_size(&response)?
+            .checked_add(prefix_sizes[high])
+            .is_some_and(|size| size <= max_bytes)
+        {
+            low = high;
+        } else {
+            high -= 1;
+        }
+        while low < high {
+            let count = low + (high - low).div_ceil(2);
+            set_context_page(
+                &mut response,
+                count,
+                if count < lines.len() {
+                    ContextStopReason::ResponseBudget
+                } else {
+                    source
+                        .stop_reason
+                        .unwrap_or(ContextStopReason::ResponseBudget)
+                },
+            );
+            if json_size(&response)?
+                .checked_add(prefix_sizes[count])
+                .is_some_and(|size| size <= max_bytes)
+            {
+                low = count;
+            } else {
+                high = count - 1;
+            }
+        }
+        if low == 0 {
+            set_context_page(&mut response, 1, ContextStopReason::ResponseBudget);
+            let required = json_size(&response)?.saturating_add(prefix_sizes[1]);
+            return Err(context_limit(ContextLimitKind::LineExceedsBudget, format!(
+                "line {start} and response metadata require {required} JSON bytes; max_bytes is {max_bytes}"
+            )));
+        }
+        set_context_page(
+            &mut response,
+            low,
+            if low < lines.len() {
+                ContextStopReason::ResponseBudget
+            } else {
+                source
+                    .stop_reason
+                    .unwrap_or(ContextStopReason::ResponseBudget)
+            },
+        );
+        if !response.complete && overflow == ContextOverflow::Error {
+            return Err(context_limit(ContextLimitKind::ResponseBudget, format!(
+                "requested range does not fit max_bytes {max_bytes} / max_lines {max_lines:?}; use overflow=paginate or increase the budget"
+            )));
+        }
+        response.lines = lines.into_iter().take(low).collect();
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        Ok(response)
     }
 
     pub fn prune_cache(&self) -> Result<usize> {
@@ -1205,6 +1370,32 @@ mod tests {
             classify_query("where are users created"),
             QueryKind::Semantic
         );
+    }
+
+    #[test]
+    fn context_read_limit_is_shared_and_released_after_errors() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("source.rs"), "x\n").unwrap();
+        let mut config = Config::default_for_root(root.path()).unwrap();
+        config.context.max_concurrent_reads = 1;
+        let engine = Engine::new(config).unwrap();
+        let clone = engine.clone();
+        engine.context_reads.store(1, Ordering::Relaxed);
+        let request = ContextRequest {
+            path: "source.rs".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            clone.context(request.clone()).unwrap_err().reason(),
+            Some("readers_busy")
+        );
+        engine.context_reads.store(0, Ordering::Relaxed);
+        let mut invalid = request.clone();
+        invalid.line = Some(2);
+        assert!(clone.context(invalid).is_err());
+        assert_eq!(engine.context_reads.load(Ordering::Relaxed), 0);
+        assert!(engine.context(request).unwrap().complete);
+        assert_eq!(clone.context_reads.load(Ordering::Relaxed), 0);
     }
 
     #[test]

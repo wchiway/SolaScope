@@ -250,6 +250,54 @@ async fn native_json_rpc_initialization_schema_calls_errors_and_eof() {
             );
         }
     }
+    let context_tool = tools
+        .iter()
+        .find(|tool| tool["name"] == "get_code_context")
+        .unwrap();
+    let context_schema = &context_tool["inputSchema"];
+    for parameter in ["before", "after"] {
+        let property = &context_schema["properties"][parameter];
+        assert_eq!(property["minimum"], 0);
+        assert!(property.get("maximum").is_none(), "{property}");
+    }
+    for parameter in ["start_line", "end_line", "max_bytes", "max_lines"] {
+        let property = &context_schema["properties"][parameter];
+        assert_eq!(property["minimum"], 1);
+        assert!(property.get("maximum").is_none(), "{property}");
+    }
+    for parameter in ["max_bytes", "max_lines", "overflow", "expected_revision"] {
+        assert!(context_schema["properties"].get(parameter).is_some());
+        assert!(!context_schema["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(parameter)));
+    }
+    assert_eq!(
+        context_schema["properties"]["expected_revision"]["minLength"],
+        64
+    );
+    assert_eq!(
+        context_schema["properties"]["expected_revision"]["maxLength"],
+        64
+    );
+    let serialized_schema = serde_json::to_string(context_schema).unwrap();
+    assert!(serialized_schema.contains("\"error\""), "{context_schema}");
+    assert!(
+        serialized_schema.contains("\"paginate\""),
+        "{context_schema}"
+    );
+    for field in [
+        "complete",
+        "stop_reason",
+        "next_start_line",
+        "requested_end_line",
+        "source_revision",
+    ] {
+        assert!(context_tool["outputSchema"]["properties"]
+            .get(field)
+            .is_some());
+    }
+
     let search = tools
         .iter()
         .find(|tool| tool["name"] == "search_code")
@@ -323,7 +371,10 @@ async fn native_json_rpc_initialization_schema_calls_errors_and_eof() {
     for arguments in [
         json!({ "path": "../outside.rs", "line": 1 }),
         json!({ "path": "/etc/passwd", "line": 1 }),
-        json!({ "path": "fixture.rs", "start_line": 1, "end_line": 201 }),
+        json!({ "path": "fixture.rs", "start_line": 2, "end_line": 1 }),
+        json!({ "path": "fixture.rs", "max_bytes": 0 }),
+        json!({ "path": "fixture.rs", "max_lines": 0 }),
+        json!({ "path": "fixture.rs", "expected_revision": "not-a-digest" }),
         json!({ "path": "fixture.rs", "start_line": 2 }),
         json!({ "path": "fixture.rs", "line": 0 }),
     ] {
@@ -356,6 +407,181 @@ async fn native_json_rpc_initialization_schema_calls_errors_and_eof() {
     assert_eq!(model_error["result"]["isError"], true, "{model_error}");
     let status = client.call("index_status", json!({})).await;
     assert_eq!(status["result"]["isError"], false, "{status}");
+    client.close().await;
+}
+
+#[tokio::test]
+async fn context_reads_more_than_200_lines_without_an_index_or_index_size_limit() {
+    let root = fixture(false).await;
+    let source: String = (1..=260)
+        .map(|line| format!("// source line {line}\n"))
+        .collect();
+    std::fs::write(root.path().join("fixture.rs"), &source).unwrap();
+    std::fs::write(
+        root.path().join(".solascope.toml"),
+        "[project]\nmax_file_size = 32\n[context]\nmax_scan_bytes = 65536\n",
+    )
+    .unwrap();
+    let mut client = NativeClient::start(root.path()).await;
+    for arguments in [
+        json!({ "path": "fixture.rs", "start_line": 1, "end_line": 260 }),
+        json!({ "path": "fixture.rs", "line": 260, "before": 259, "after": 0 }),
+    ] {
+        let result = client.call("get_code_context", arguments).await;
+        assert_eq!(result["result"]["isError"], false, "{result}");
+        let response = &result["result"]["structuredContent"];
+        assert_eq!(response["start_line"], 1);
+        assert_eq!(response["end_line"], 260);
+        assert_eq!(response["lines"].as_array().unwrap().len(), 260);
+        assert_eq!(response["complete"], true);
+        assert_eq!(response["stop_reason"], Value::Null);
+        assert_eq!(response["next_start_line"], Value::Null);
+        assert_eq!(response["requested_end_line"], 260);
+        assert_eq!(response["source_revision"].as_str().unwrap().len(), 64);
+        let text: Value =
+            serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(&text, response);
+    }
+    let status = client.call("index_status", json!({})).await;
+    assert_eq!(status["result"]["isError"], true, "{status}");
+    assert!(!root.path().join(".solascope").exists());
+    client.close().await;
+}
+
+#[tokio::test]
+async fn context_byte_and_line_pages_continue_without_gaps_and_reject_changed_source() {
+    let root = fixture(false).await;
+    let texts: Vec<_> = (1..=12)
+        .map(|line| format!("// source line {line}: {}", "x".repeat(80)))
+        .collect();
+    let source = format!("{}\n", texts.join("\n"));
+    std::fs::write(root.path().join("fixture.rs"), &source).unwrap();
+    let mut client = NativeClient::start(root.path()).await;
+    for (max_bytes, max_lines, reason) in [
+        (512, None, "response_budget"),
+        (4096, Some(3), "line_budget"),
+    ] {
+        std::fs::write(root.path().join("fixture.rs"), &source).unwrap();
+        let mut start = 1;
+        let mut revision: Option<String> = None;
+        let mut actual = Vec::new();
+        let mut first_page = None;
+        loop {
+            let mut arguments = json!({
+                "path": "fixture.rs", "start_line": start, "end_line": 12,
+                "overflow": "paginate", "max_bytes": max_bytes,
+            });
+            if let Some(max_lines) = max_lines {
+                arguments["max_lines"] = json!(max_lines);
+            }
+            if let Some(revision) = &revision {
+                arguments["expected_revision"] = json!(revision);
+            }
+            let result = client.call("get_code_context", arguments).await;
+            assert_eq!(result["result"]["isError"], false, "{result}");
+            let page = &result["result"]["structuredContent"];
+            assert!(serde_json::to_vec(page).unwrap().len() <= max_bytes);
+            let text: Value =
+                serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(&text, page);
+            assert_eq!(page["start_line"], start);
+            assert_eq!(page["requested_end_line"], 12);
+            let page_revision = page["source_revision"].as_str().unwrap();
+            if let Some(revision) = &revision {
+                assert_eq!(page_revision, revision);
+            } else {
+                revision = Some(page_revision.to_owned());
+                first_page = Some(page.clone());
+            }
+            let lines = page["lines"].as_array().unwrap();
+            assert!(!lines.is_empty(), "pagination must make progress: {page}");
+            if let Some(max_lines) = max_lines {
+                assert!(lines.len() <= max_lines);
+            }
+            for line in lines {
+                assert_eq!(line["line"], actual.len() + 1);
+                actual.push(line["text"].as_str().unwrap().to_owned());
+            }
+            if page["complete"] == true {
+                assert_eq!(page["stop_reason"], Value::Null);
+                assert_eq!(page["next_start_line"], Value::Null);
+                break;
+            }
+            assert_eq!(page["stop_reason"], reason);
+            start = page["next_start_line"].as_u64().unwrap() as usize;
+            assert_eq!(start, actual.len() + 1);
+            assert!(start <= 12);
+        }
+        assert_eq!(actual, texts);
+        let first_page = first_page.unwrap();
+        assert_eq!(first_page["complete"], false);
+        std::fs::write(
+            root.path().join("fixture.rs"),
+            format!("{source}// changed\n"),
+        )
+        .unwrap();
+        let result = client.call("get_code_context", json!({
+            "path": "fixture.rs", "start_line": first_page["next_start_line"], "end_line": 12,
+            "overflow": "paginate", "expected_revision": revision.unwrap(),
+        })).await;
+        assert_eq!(result["result"]["isError"], true, "{result}");
+        assert_eq!(
+            result["result"]["structuredContent"]["error"]["reason"],
+            "source_changed"
+        );
+        let status = client.call("index_status", json!({})).await;
+        assert_eq!(status["result"]["isError"], true, "{status}");
+    }
+    client.close().await;
+}
+
+#[tokio::test]
+async fn context_budget_errors_have_reasons_and_leave_the_session_usable() {
+    let root = fixture(false).await;
+    std::fs::write(
+        root.path().join(".solascope.toml"),
+        "[context]\ndefault_max_bytes = 512\nmax_response_bytes = 512\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("huge.rs"),
+        format!("// {}\n", "x".repeat(4096)),
+    )
+    .unwrap();
+    let mut client = NativeClient::start(root.path()).await;
+    for (arguments, reason) in [
+        (
+            json!({ "path": "fixture.rs", "max_bytes": 513 }),
+            "response_budget",
+        ),
+        (
+            json!({ "path": "huge.rs", "max_bytes": 512, "overflow": "paginate" }),
+            "line_exceeds_budget",
+        ),
+    ] {
+        let result = client.call("get_code_context", arguments).await;
+        assert_eq!(result["result"]["isError"], true, "{result}");
+        let error = &result["result"]["structuredContent"]["error"];
+        assert_eq!(error["reason"], reason);
+        assert!(error["message"].is_string());
+        if reason == "response_budget" {
+            assert!(error["message"].as_str().unwrap().contains("512"));
+        }
+        let text: Value =
+            serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(&text, &result["result"]["structuredContent"]);
+        let context = client
+            .call(
+                "get_code_context",
+                json!({
+                    "path": "fixture.rs", "start_line": 1, "end_line": 1,
+                }),
+            )
+            .await;
+        assert_eq!(context["result"]["isError"], false, "{context}");
+        assert_eq!(context["result"]["structuredContent"]["complete"], true);
+    }
     client.close().await;
 }
 

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use solascope_core::{ContextRequest, Error, Result, SearchMode, MAX_CONTEXT_LINES};
+use solascope_core::{ContextOverflow, ContextRequest, Error, Result, SearchMode};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -152,6 +152,18 @@ pub(crate) struct ContextArgs {
     pub before: Option<usize>,
     #[arg(long, value_parser = parse_radius, conflicts_with = "start_line")]
     pub after: Option<usize>,
+    /// Compact ContextResponse JSON byte budget, within server configuration.
+    #[arg(long, value_parser = parse_budget)]
+    pub max_bytes: Option<usize>,
+    /// Optional per-page line budget, within any configured line limit.
+    #[arg(long, value_parser = parse_budget)]
+    pub max_lines: Option<usize>,
+    /// Return an explicit partial page or require the entire requested range.
+    #[arg(long, value_parser = ["error", "paginate"])]
+    pub overflow: Option<String>,
+    /// Require the same full-source SHA-256 revision when continuing a page.
+    #[arg(long)]
+    pub expected_revision: Option<String>,
 }
 
 impl ContextArgs {
@@ -170,14 +182,26 @@ impl ContextArgs {
                 "use either path:line, --line, or --start-line/--end-line".into(),
             ));
         }
-        context_request(
+        let mut request = context_request(
             path,
             self.start_line,
             self.end_line,
             suffix.or(self.line),
             self.before,
             self.after,
-        )
+        )?;
+        request.max_bytes = self.max_bytes;
+        request.max_lines = self.max_lines;
+        request.overflow = self.overflow.as_deref().map(|value| {
+            if value == "paginate" {
+                ContextOverflow::Paginate
+            } else {
+                ContextOverflow::Error
+            }
+        });
+        request.expected_revision = self.expected_revision.clone();
+        request.validate()?;
+        Ok(request)
     }
 }
 
@@ -189,52 +213,28 @@ pub(crate) fn context_request(
     before: Option<usize>,
     after: Option<usize>,
 ) -> Result<ContextRequest> {
-    let invalid = || {
-        Error::InvalidInput("context requires positive lines, a complete ascending range or a center line, and at most 200 lines".into())
-    };
-    if path.trim().is_empty() || path.contains('\0') {
-        return Err(Error::InvalidInput("context path must not be empty".into()));
+    if (start_line.is_some() || end_line.is_some())
+        && (line.is_some() || before.is_some() || after.is_some())
+    {
+        return Err(Error::InvalidInput(
+            "use a range or line/before/after, not both".into(),
+        ));
     }
-    let before_value = before.unwrap_or(10);
-    let after_value = after.unwrap_or(10);
-    match (start_line, end_line) {
-        (Some(start), Some(end)) => {
-            if start == 0
-                || end < start
-                || end - start >= MAX_CONTEXT_LINES
-                || line.is_some()
-                || before.is_some()
-                || after.is_some()
-            {
-                return Err(invalid());
-            }
-        }
-        (None, None) => {
-            let center = line.unwrap_or(1);
-            if center == 0 || before_value >= MAX_CONTEXT_LINES || after_value >= MAX_CONTEXT_LINES
-            {
-                return Err(invalid());
-            }
-            let start = center.saturating_sub(before_value).max(1);
-            let end = center.checked_add(after_value).ok_or_else(invalid)?;
-            if end - start >= MAX_CONTEXT_LINES {
-                return Err(invalid());
-            }
-        }
-        _ => return Err(invalid()),
-    }
-    Ok(ContextRequest {
+    let request = ContextRequest {
         path,
         start_line,
         end_line,
-        line: if start_line.is_none() {
+        line: if start_line.is_none() && end_line.is_none() {
             Some(line.unwrap_or(1))
         } else {
-            None
+            line
         },
-        before: before_value,
-        after: after_value,
-    })
+        before: before.unwrap_or(10),
+        after: after.unwrap_or(10),
+        ..Default::default()
+    };
+    request.validate()?;
+    Ok(request)
 }
 
 pub(crate) fn parse_query(value: &str) -> std::result::Result<String, String> {
@@ -263,11 +263,17 @@ fn parse_line(value: &str) -> std::result::Result<usize, String> {
 }
 
 fn parse_radius(value: &str) -> std::result::Result<usize, String> {
+    value
+        .parse::<usize>()
+        .map_err(|_| "context radius must be a nonnegative integer".into())
+}
+
+fn parse_budget(value: &str) -> std::result::Result<usize, String> {
     let value = value
         .parse::<usize>()
-        .map_err(|_| "context radius must be an integer")?;
-    if value >= MAX_CONTEXT_LINES {
-        return Err("context radius must be less than 200".into());
+        .map_err(|_| "context budget must be an integer")?;
+    if value == 0 {
+        return Err("context budget must be positive".into());
     }
     Ok(value)
 }

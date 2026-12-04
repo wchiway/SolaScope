@@ -694,16 +694,17 @@ fn invalid_arguments_are_stderr_only_and_use_core_input_exit_code() {
         vec!["search", excessive.as_str()],
         vec!["context", "fixture.rs:0"],
         vec!["context", "fixture.rs", "--start", "1"],
-        vec!["context", "fixture.rs", "--start", "1", "--end", "201"],
-        vec!["context", "fixture.rs:1", "--line", "2"],
+        vec!["context", "fixture.rs", "--start", "2", "--end", "1"],
+        vec!["context", "fixture.rs", "--max-bytes", "0"],
+        vec!["context", "fixture.rs", "--max-lines", "0"],
+        vec!["context", "fixture.rs", "--overflow", "unknown"],
         vec![
             "context",
-            "fixture.rs:100",
-            "--before",
-            "100",
-            "--after",
-            "100",
+            "fixture.rs",
+            "--expected-revision",
+            "not-a-digest",
         ],
+        vec!["context", "fixture.rs:1", "--line", "2"],
     ] {
         let output = command(SAS, root.path())
             .args(&args)
@@ -738,4 +739,208 @@ fn missing_index_uses_typed_exit_code_and_json_error_goes_to_stderr() {
         .as_str()
         .unwrap()
         .contains("index"));
+}
+
+#[test]
+fn context_reads_more_than_200_lines_without_an_index_or_index_size_limit() {
+    let root = fixture();
+    let source: String = (1..=260)
+        .map(|line| format!("// source line {line}\n"))
+        .collect();
+    std::fs::write(root.path().join("fixture.rs"), &source).unwrap();
+    std::fs::write(
+        root.path().join(".solascope.toml"),
+        "[project]\nmax_file_size = 32\n[context]\nmax_scan_bytes = 65536\n",
+    )
+    .unwrap();
+    for binary in [SOLASCOPE, SAS] {
+        for selection in [
+            ["--start-line", "1", "--end-line", "260"].as_slice(),
+            ["--line", "260", "--before", "259", "--after", "0"].as_slice(),
+        ] {
+            let response = json_ok(
+                command(binary, root.path())
+                    .args(["context", "fixture.rs", "--json"])
+                    .args(selection)
+                    .output()
+                    .unwrap(),
+            );
+            assert_eq!(response["start_line"], 1);
+            assert_eq!(response["end_line"], 260);
+            assert_eq!(response["lines"].as_array().unwrap().len(), 260);
+            assert_eq!(response["complete"], true);
+            assert_eq!(response["stop_reason"], Value::Null);
+            assert_eq!(response["next_start_line"], Value::Null);
+            assert_eq!(response["requested_end_line"], 260);
+            assert_eq!(response["source_revision"].as_str().unwrap().len(), 64);
+        }
+    }
+    assert!(!root.path().join(".solascope").exists());
+}
+
+#[test]
+fn context_byte_and_line_pages_continue_without_gaps_and_reject_changed_source() {
+    let root = fixture();
+    let texts: Vec<_> = (1..=12)
+        .map(|line| format!("// source line {line}: {}", "x".repeat(80)))
+        .collect();
+    let source = format!("{}\n", texts.join("\n"));
+    for binary in [SOLASCOPE, SAS] {
+        for (max_bytes, max_lines, reason) in [
+            (512, None, "response_budget"),
+            (4096, Some(3), "line_budget"),
+        ] {
+            std::fs::write(root.path().join("fixture.rs"), &source).unwrap();
+            let mut start = 1;
+            let mut revision: Option<String> = None;
+            let mut actual = Vec::new();
+            let mut first_page = None;
+            loop {
+                let mut request = command(binary, root.path());
+                request
+                    .args(["context", "fixture.rs", "--json", "--start-line"])
+                    .arg(start.to_string())
+                    .args(["--end-line", "12", "--overflow", "paginate", "--max-bytes"])
+                    .arg(max_bytes.to_string());
+                if let Some(max_lines) = max_lines {
+                    request.arg("--max-lines").arg(max_lines.to_string());
+                }
+                if let Some(revision) = &revision {
+                    request.arg("--expected-revision").arg(revision);
+                }
+                let page = json_ok(request.output().unwrap());
+                assert!(serde_json::to_vec(&page).unwrap().len() <= max_bytes);
+                assert_eq!(page["start_line"], start);
+                assert_eq!(page["requested_end_line"], 12);
+                let page_revision = page["source_revision"].as_str().unwrap();
+                if let Some(revision) = &revision {
+                    assert_eq!(page_revision, revision);
+                } else {
+                    revision = Some(page_revision.to_owned());
+                    first_page = Some(page.clone());
+                }
+                let lines = page["lines"].as_array().unwrap();
+                assert!(!lines.is_empty(), "pagination must make progress: {page}");
+                if let Some(max_lines) = max_lines {
+                    assert!(lines.len() <= max_lines);
+                }
+                for line in lines {
+                    assert_eq!(line["line"], actual.len() + 1);
+                    actual.push(line["text"].as_str().unwrap().to_owned());
+                }
+                if page["complete"] == true {
+                    assert_eq!(page["stop_reason"], Value::Null);
+                    assert_eq!(page["next_start_line"], Value::Null);
+                    break;
+                }
+                assert_eq!(page["stop_reason"], reason);
+                start = page["next_start_line"].as_u64().unwrap() as usize;
+                assert_eq!(start, actual.len() + 1);
+                assert!(start <= 12);
+            }
+            assert_eq!(actual, texts);
+            let first_page = first_page.unwrap();
+            assert_eq!(first_page["complete"], false);
+            std::fs::write(
+                root.path().join("fixture.rs"),
+                format!("{source}// changed\n"),
+            )
+            .unwrap();
+            let output = command(binary, root.path())
+                .args(["context", "fixture.rs", "--json", "--start-line"])
+                .arg(first_page["next_start_line"].as_u64().unwrap().to_string())
+                .args([
+                    "--end-line",
+                    "12",
+                    "--overflow",
+                    "paginate",
+                    "--expected-revision",
+                ])
+                .arg(revision.unwrap())
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["error"]["reason"], "source_changed");
+        }
+    }
+}
+
+#[test]
+fn context_budget_errors_are_stderr_only_and_huge_lines_do_not_return_empty_pages() {
+    let root = fixture();
+    std::fs::write(
+        root.path().join(".solascope.toml"),
+        "[context]\ndefault_max_bytes = 512\nmax_response_bytes = 512\n",
+    )
+    .unwrap();
+    for binary in [SOLASCOPE, SAS] {
+        let output = command(binary, root.path())
+            .args(["context", "fixture.rs", "--max-bytes", "513", "--json"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["error"]["reason"], "response_budget");
+        assert!(error["error"]["message"].as_str().unwrap().contains("512"));
+
+        std::fs::write(
+            root.path().join("huge.rs"),
+            format!("// {}\n", "x".repeat(4096)),
+        )
+        .unwrap();
+        let output = command(binary, root.path())
+            .args([
+                "context",
+                "huge.rs",
+                "--overflow",
+                "paginate",
+                "--max-bytes",
+                "512",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["error"]["reason"], "line_exceeds_budget");
+    }
+}
+
+#[test]
+fn context_text_partial_page_reports_continuation_and_revision() {
+    let root = fixture();
+    for binary in [SOLASCOPE, SAS] {
+        let output = command(binary, root.path())
+            .args([
+                "context",
+                "fixture.rs",
+                "--start-line",
+                "1",
+                "--end-line",
+                "3",
+                "--max-lines",
+                "1",
+                "--overflow",
+                "paginate",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("fixture.rs:1:"), "{text}");
+        assert!(!text.contains("fixture.rs:2:"), "{text}");
+        assert!(text.contains("partial page"), "{text}");
+        assert!(text.contains("next_start_line=2"), "{text}");
+        assert!(text.contains("end_line=3"), "{text}");
+        assert!(text.contains("expected_revision="), "{text}");
+        assert!(text.contains("--overflow paginate"), "{text}");
+    }
 }

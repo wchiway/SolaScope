@@ -157,13 +157,15 @@ sas status
 | `index [path] --watch` | 首次索引后持续监听；`--no-watch` 覆盖 `index.watch` |
 | `search <query>` | 搜索代码，可使用向量和重排 |
 | `symbol <name> [--kind K]` | 按精确、前缀、包含或有限拼写纠错查找定义 |
-| `context <path>[:line]` | 读取当前源码，最多 200 行或 64 KiB |
+| `context <path>[:line]` | 按可配置字节预算和可选行数限制读取当前源码，支持显式分页 |
 | `status` | 显示索引代际、数量、路径复用向量及模型指纹 |
 | `watch [path] [--probe]` | 监听文件变化并增量索引 |
 | `mcp [--probe]` | 启动 stdio MCP 服务；检索工具只读，并提供显式索引维护工具 |
 | `doctor [--models] [--prune-cache]` | 检查配置和索引一致性，探测模型或清理未引用缓存 |
 
 通用参数包括 `--root`、`--config`、`--json`、`--limit`（1–100）、`--mode lexical|semantic|hybrid`、`--path`、`--no-rerank` 和 `--verbose`。
+
+上下文读取不再固定限制 200 行。示例：`sas context src/large.rs --start 1 --end 1000 --max-bytes 131072 --overflow paginate --json`；续读时使用返回的 `next_start_line`、`requested_end_line` 和 `--expected-revision <source_revision>`。`--max-lines` 可额外收紧单页行数。服务端上限和默认完整返回或报错行为由 [context 配置](docs/configuration.md#context) 控制。
 
 - `lexical` 使用 FTS5 召回。
 - `semantic` 使用向量召回，需要配置 Embedding。

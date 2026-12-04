@@ -77,9 +77,42 @@ Each CLI invocation reloads these files. Restart MCP/watch services after changi
 | `index_dir` | `.solascope` | Index storage directory, not the scan scope; must not be the project root or an ancestor of it |
 | `include` | `[]` | When nonempty, index only files matching these globs |
 | `exclude` | `[]` | Additional exclusion globs |
-| `max_file_size` | `1048576` | Skip files larger than this number of bytes |
+| `max_file_size` | `1048576` | Skip files larger than this number of bytes when indexing or checking indexed candidates; does not cap explicit context reads |
 
 The index contains source snippets and should be stored privately. When a writer first uses an index directory, it creates a `.gitignore` containing `*` without overwriting an existing file. You must still check whether index files are already tracked by Git.
+
+### context
+
+Context reads have independent resource budgets; there is no fixed 200-line limit.
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `default_max_bytes` | `65536` | Default compact `ContextResponse` JSON byte budget, including escaped text, line numbers, and page metadata |
+| `max_response_bytes` | `1048576` | Maximum single-response budget a caller may request |
+| `max_lines` | unset | Optional per-page line limit; unset means bytes, not line count, control the page |
+| `max_scan_bytes` | `67108864` | Maximum file bytes scanned and validated by a context read, independently of `project.max_file_size` |
+| `read_timeout_ms` | `3000` | Cooperative deadline for opening, scanning, and validating source; does not forcibly interrupt blocked kernel IO |
+| `max_concurrent_reads` | `4` | Active reads per Engine and its clones; excess reads fail immediately, rather than queueing |
+| `overflow` | `"error"` | `error` requires the complete requested range; `paginate` permits explicit partial pages of whole lines |
+
+All numeric budgets must be positive; `default_max_bytes` must not exceed `max_response_bytes`. A request can override `max_bytes`, `max_lines`, and `overflow`, but cannot raise a configured server ceiling. For example:
+
+```toml
+[context]
+default_max_bytes = 131072
+max_response_bytes = 2097152
+max_scan_bytes = 134217728
+read_timeout_ms = 5000
+max_concurrent_reads = 4
+overflow = "paginate"
+# max_lines = 1000  # Optional; omit to avoid a line-count ceiling.
+```
+
+The normal configuration layers apply, including `SOLASCOPE__CONTEXT__MAX_RESPONSE_BYTES=2097152` and `SOLASCOPE__CONTEXT__MAX_LINES=1000`. Restart a running MCP server to reload changes. Changing context budgets does not require rebuilding an index.
+
+Files above the indexing threshold can be read explicitly if they fit the context scan budget and pass the same path, ignore, UTF-8, binary, and sensitive-content checks. The entire file is validated before any page is returned, including content outside the requested lines. Every page currently scans the file again; no line-offset or validated-file cache is used. Scan/deadline exhaustion returns an error, not an unvalidated partial result.
+
+`max_bytes` measures compact `ContextResponse` JSON, not tokens or the full JSON-RPC envelope. MCP preserves its existing JSON text and `structuredContent` representations, so transport wrapping and the duplicated representation consume additional, bounded space. A single source line and its metadata must fit the budget; lines are never split silently.
 
 ### Ignore files
 
