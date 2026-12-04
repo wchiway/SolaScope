@@ -12,7 +12,7 @@
 - **独立模型配置**：Embedding 与重排分别选择服务，支持 Ollama、OpenAI 兼容接口、百炼 DashScope、硅基流动，以及可选的本地 ONNX 重排。
 - **共用检索引擎**：CLI、MCP 和评测工具使用同一套索引与检索实现。
 
-已发布版本：**0.1.1**。本文的 MCP 优先指引与远程模型默认允许是源码变更，已发布的 0.1.1 二进制仍使用旧默认值；新版发布前需构建此源码使用。已验证范围见[支持与限制](docs/implementation-status.md)。详细文档使用英文。
+源码版本：**0.1.2（尚未发布）**。已发布版本：**0.1.1**。此源码包含 MCP 优先指引、远程模型默认允许和可配置上下文分页；已发布的 0.1.1 二进制仍使用旧行为。0.1.2 发布前需构建此源码使用。已验证范围见[支持与限制](docs/implementation-status.md)。详细文档使用英文。
 
 ## 架构概览
 
@@ -260,7 +260,7 @@ cargo fmt --all -- --check
 
 GitHub Actions 已配置在 Linux、macOS、Windows 上执行工作区格式检查、Clippy、默认测试和打包测试，`local-rerank` 测试单独在 Linux 任务运行。所有检查通过后，可复用工作流构建两个 CLI 二进制，并连同公开文档及 `SHA256SUMS` 打包：Unix 使用 `.tar.gz`，Windows 使用 `.zip`，按版本和 Rust target 命名。工作流复用 Rust 依赖缓存，并取消被新提交替代的旧运行。
 
-推送 `v0.1.1` 这样的版本 tag 后，工作流自动校验它与工作区版本一致且提交属于 `main` 历史，对该提交运行可复用的 CI/打包流程，并在全部资产验证通过后正式发布 **GitHub Release**。Unix 归档内包含 `install.sh`，Windows ZIP 内包含 `install.ps1`/`install.cmd`；三份安装脚本也作为独立资产发布。合并的 `SHA256SUMS` 覆盖三个归档和三份安装脚本，加上校验文件共七个资产。配置仓库 Secret `DEEPSEEK_API_KEY` 后，Description 通过 DeepSeek Responses 接口生成摘要，默认模型为 `deepseek-flash`；缺少密钥或接口失败时保留事实性提交记录，不阻断已验证的发行。已有 Release/tag 不会被覆盖。配置、按 tag 重试、隐私、预发布及验证边界见[发布操作说明](docs/releases.md)。GitHub Release 工作流不会发布到 crates.io；注册表发布由维护者单独手动执行。
+推送 `v0.1.2` 这样的版本 tag 后，工作流自动校验它与工作区版本一致且提交属于 `main` 历史，对该提交运行可复用的 CI/打包流程，并在全部资产验证通过后正式发布 **GitHub Release**。Unix 归档内包含 `install.sh`，Windows ZIP 内包含 `install.ps1`/`install.cmd`；三份安装脚本也作为独立资产发布。合并的 `SHA256SUMS` 覆盖三个归档和三份安装脚本，加上校验文件共七个资产。配置仓库 Secret `DEEPSEEK_API_KEY` 后，Description 通过 DeepSeek Responses 接口生成摘要，默认模型为 `deepseek-flash`；缺少密钥或接口失败时保留事实性提交记录，不阻断已验证的发行。已有 Release/tag 不会被覆盖。配置、按 tag 重试、隐私、预发布及验证边界见[发布操作说明](docs/releases.md)。GitHub Release 工作流不会发布到 crates.io；注册表发布由维护者单独手动执行。
 
 发行工具测试也可使用 Python 3.11 或更新版本在本地运行：
 

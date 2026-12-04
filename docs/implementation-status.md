@@ -1,6 +1,6 @@
 # Support and limitations
 
-Published version: v0.1.1. MCP-first guidance, remote-enabled defaults, and configurable context pagination below describe newer source changes, not the published v0.1.1 binaries. Existing installations and running MCP sessions are not updated automatically.
+Source version: v0.1.2 (unreleased). Published version: v0.1.1. MCP-first guidance, remote-enabled defaults, and configurable context pagination below describe the v0.1.2 source, not the published v0.1.1 binaries. Changing the source version and pushing `main` do not publish GitHub assets or crates.io packages. Existing installations and running MCP sessions are not updated automatically.
 
 ## Features
 

@@ -1,6 +1,6 @@
 # Release automation
 
-A push of an existing version tag such as `v0.1.1` runs `.github/workflows/release.yml`. Successful validation, packaging, and description generation publish a GitHub Release automatically. Commit-message-based draft creation and cross-run CI artifact selection are no longer used.
+A push of an existing version tag such as `v0.1.2` runs `.github/workflows/release.yml`. Successful validation, packaging, and description generation publish a GitHub Release automatically. Commit-message-based draft creation and cross-run CI artifact selection are no longer used.
 
 ## Repository configuration
 
@@ -19,16 +19,16 @@ If the key is absent, the provider rejects the request, the connection fails, or
 
 ## Publishing a version
 
-1. Update `workspace.package.version` in `Cargo.toml` and applicable public documentation. Review and commit the changes, and ensure the commit is in remote `main` history.
+1. Update `workspace.package.version` and the exact internal workspace dependency versions in `Cargo.toml`, refresh the workspace entries in `Cargo.lock` without upgrading third-party dependencies, and update applicable public documentation. Distinguish the source version from the last published version until publication succeeds. Review and commit the changes, and ensure the commit is in remote `main` history.
 2. Configure the optional DeepSeek secret before releasing if an AI summary is wanted.
 3. Create a lightweight or annotated tag exactly matching the workspace version, then push that tag:
 
 ```bash
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.1.2
+git push origin v0.1.2
 ```
 
-These are maintainer operations, not performed by the installer or local validation. Replace `v0.1.1` with the intended version. Do not move or replace an existing published tag.
+These are maintainer operations, not performed by the installer or local validation. Replace `v0.1.2` with the intended version. Do not move or replace an existing published tag.
 
 4. Watch the **Release** workflow. It performs the following:
    - Checks the tag is `v<SemVer>`, resolves annotated tags to their commit, matches the triggering checkout, and confirms the commit belongs to `origin/main` history.
@@ -46,7 +46,7 @@ SemVer prerelease versions, such as `v0.2.0-rc.1`, publish as prereleases and ar
 You may rerun a failed workflow from Actions, or dispatch it on an existing tag:
 
 ```bash
-gh workflow run release.yml --ref v0.1.1
+gh workflow run release.yml --ref v0.1.2
 ```
 
 Dispatching on a branch is rejected. Retry runs validate and rebuild that tag instead of trusting an arbitrary past run ID. Existing releases, including drafts left by interrupted uploads, are never overwritten automatically. Inspect a partial draft and its assets before deciding how to recover; the workflow does not delete assets, delete releases, move tags, or rewrite history on your behalf.
