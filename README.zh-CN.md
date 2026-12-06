@@ -12,7 +12,7 @@
 - **独立模型配置**：Embedding 与重排分别选择服务，支持 Ollama、OpenAI 兼容接口、百炼 DashScope、硅基流动，以及可选的本地 ONNX 重排。
 - **共用检索引擎**：CLI、MCP 和评测工具使用同一套索引与检索实现。
 
-源码版本：**0.1.2（尚未发布）**。已发布版本：**0.1.1**。此源码包含 MCP 优先指引、远程模型默认允许和可配置上下文分页；已发布的 0.1.1 二进制仍使用旧行为。0.1.2 发布前需构建此源码使用。已验证范围见[支持与限制](docs/implementation-status.md)。详细文档使用英文。
+[GitHub Releases v0.1.2](https://github.com/wchiway/SolaScope/releases/tag/v0.1.2) 提供 Windows x64、Linux x64（glibc）和 Apple Silicon Mac 的预编译包。此版本包含可配置的上下文预算与分页。crates.io 上的 `solascope-cli` 最新版本仍为 **0.1.1**。已验证范围见[支持与限制](docs/implementation-status.md)。详细文档使用英文。
 
 ## 架构概览
 
@@ -41,7 +41,7 @@ powershell -c "irm https://raw.githubusercontent.com/wchiway/SolaScope/main/inst
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh
 # 可选：指定已发布版本和二进制目录。
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh -s -- --version 0.1.1 --bin-dir "$HOME/.local/bin"
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh -s -- --version 0.1.2 --bin-dir "$HOME/.local/bin"
 ```
 
 上述命令执行远程 `main` 上的脚本；安装过程仍会下载已发布 Release 的二进制归档。
