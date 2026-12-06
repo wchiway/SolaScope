@@ -12,7 +12,7 @@ Configure cloud embeddings and reranking once, then let MCP search use them auto
 - **Independent model providers.** Choose embedding and reranking services separately, including Ollama, OpenAI-compatible APIs, DashScope, SiliconFlow, and optional local ONNX reranking.
 - **One search engine.** The CLI, MCP server, and benchmark tools share the same indexing and retrieval implementation.
 
-Source version: **0.1.2 (unreleased)**. Published version: **0.1.1**. MCP-first guidance, remote-enabled defaults, and configurable context pagination are included in this source; published 0.1.1 binaries retain the earlier behavior. Build this source to use the changes until 0.1.2 is published. See [support and limitations](docs/implementation-status.md) for the tested scope.
+[GitHub Releases v0.1.2](https://github.com/wchiway/SolaScope/releases/tag/v0.1.2) provides prebuilt packages for Windows x64, Linux x64 (glibc), and Apple Silicon Macs. This release includes configurable context budgets and pagination. The latest `solascope-cli` version on crates.io is **0.1.1**. See [support and limitations](docs/implementation-status.md) for the tested scope.
 
 ## Architecture at a glance
 
@@ -41,7 +41,7 @@ Execute the [remote installer](https://raw.githubusercontent.com/wchiway/SolaSco
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh
 # Optional: select a published version and binary directory.
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh -s -- --version 0.1.1 --bin-dir "$HOME/.local/bin"
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh -s -- --version 0.1.2 --bin-dir "$HOME/.local/bin"
 ```
 
 These commands execute the script from remote `main`; installation still downloads the binary archive from a published release.
