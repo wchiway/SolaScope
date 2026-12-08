@@ -215,7 +215,7 @@ async fn startup_probe_checks_supplied_models_and_doctor_reports_failures() {
     // The generated user config still defaults to models disabled.
     assert!(!root.path().join(".solascope.toml").exists());
     let created =
-        std::fs::read_to_string(root.path().join("user-home/.solascope/.solascope.toml")).unwrap();
+        std::fs::read_to_string(root.path().join("user-home/.solascope/config.toml")).unwrap();
     assert!(created.contains("provider = \"disabled\""));
     server.reset().await;
     Mock::given(method("POST"))

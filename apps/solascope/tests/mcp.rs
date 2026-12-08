@@ -713,7 +713,7 @@ async fn maintenance_roots_use_project_settings_without_changing_the_default() {
     let first = fixture(false).await;
     let second = fixture(false).await;
     std::fs::write(
-        second.path().join(".solascope.toml"),
+        second.path().join("config.toml"),
         "[project]\nindex_dir='custom-index'\nexclude=['private.rs']\n[index]\nwatch=true\n[parser]\nmax_chunk_tokens=256\n",
     )
     .unwrap();
@@ -732,6 +732,8 @@ async fn maintenance_roots_use_project_settings_without_changing_the_default() {
     std::fs::create_dir(nested.join(".git")).unwrap();
     std::fs::write(nested.join("nested.rs"), "pub fn nested_symbol() {}\n").unwrap();
     let mut client = NativeClient::start(first.path()).await;
+    // The new name wins even if the legacy file would fail to parse.
+    std::fs::write(second.path().join(".solascope.toml"), "not valid TOML").unwrap();
     let created = client.call("reindex", json!({"root": second.path()})).await;
     assert_eq!(created["result"]["isError"], false, "{created}");
     assert_eq!(created["result"]["structuredContent"]["rebuilt"], true);

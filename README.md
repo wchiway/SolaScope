@@ -102,16 +102,18 @@ When a task needs repository understanding, the agent should proactively call So
 
 Reuse existing user-granted standing authorization without asking again for covered tool calls, configured embeddings/reranking, or MCP `index` / `reindex`. For autonomous use, set host-client tool permissions once if not already authorized, including index writes as appropriate. Privacy restrictions, sensitive-path exclusions, explicit disablement, and host permission policy still apply; SolaScope cannot disable client prompts or grant itself permission. See the [agent workflow and authorization guide](docs/mcp.md#agent-workflow-and-standing-authorization).
 
-`init` creates a user configuration file and leaves an existing file untouched:
+`init` creates only the default user `config.toml` and leaves an existing file untouched:
 
 | Platform | User configuration |
 | --- | --- |
-| Linux / macOS | `~/.solascope/.solascope.toml` |
-| Windows (PowerShell) | `$env:USERPROFILE\.solascope\.solascope.toml` |
+| Linux / macOS | `~/.solascope/config.toml` |
+| Windows (PowerShell) | `$env:USERPROFILE\.solascope\config.toml` |
+
+For compatibility, user settings fall back first to `.solascope.toml` in the same directory, then to `<system-config-directory>/solascope/config.toml`. Only one user file is loaded. If only a legacy file exists, `init` leaves it unchanged and creates a new `config.toml` with defaults—not a migration. The new file then takes precedence, so copy any settings you want to retain before using it.
 
 It does not create a project configuration or bind the user defaults to the current repository. You can run `index` directly with the built-in defaults: it recursively scans the **current working directory and all levels of subdirectories**, subject to ignore rules and privacy filters. An explicit positional path takes precedence over `--root`, followed by the process environment variable `SOLASCOPE__PROJECT__ROOT`; otherwise the current directory is used without expanding to a parent Git root.
 
-A project `.solascope.toml` can supply settings, including one discovered in a parent directory or selected with `--config`. Its location and any `project.root` value in TOML or a sibling `.env` do not select the source directory. `project.index_dir` controls only where index data is stored. Search, status, and watch use the same directory selection rules.
+A project `config.toml` can supply settings. Without an explicit source directory, discovery walks upward from the current directory to the nearest directory containing a configuration or a `.git` boundary. In that directory, `config.toml` takes precedence over the legacy `.solascope.toml`; the old name is used only when the new file is absent, never merged with it. `--config FILE` selects exactly that file, with any filename, including the legacy name. The configuration's location and any `project.root` value in TOML or a sibling `.env` do not select the source directory. `project.index_dir` controls only where index data is stored. Search, status, and watch use the same directory selection rules.
 
 Create an optional project ignore file:
 

@@ -496,9 +496,29 @@ fn absolute(path: &Path, base: &Path) -> PathBuf {
     result
 }
 
+const CONFIG_FILE_NAME: &str = "config.toml";
+const LEGACY_CONFIG_FILE_NAME: &str = ".solascope.toml";
+
+// Select one file per directory; a present preferred file must not be silently
+// replaced by legacy settings if it cannot be read or parsed.
+fn default_config_path(directory: &Path) -> Result<PathBuf> {
+    let preferred = directory.join(CONFIG_FILE_NAME);
+    if preferred.try_exists()? {
+        return Ok(preferred);
+    }
+    let legacy = directory.join(LEGACY_CONFIG_FILE_NAME);
+    if legacy.try_exists()? {
+        return Ok(legacy);
+    }
+    Ok(preferred)
+}
+
 fn discover_config_directory(start: &Path) -> PathBuf {
     for directory in start.ancestors() {
-        if directory.join(".solascope.toml").is_file() || directory.join(".git").exists() {
+        if directory.join(CONFIG_FILE_NAME).is_file()
+            || directory.join(LEGACY_CONFIG_FILE_NAME).is_file()
+            || directory.join(".git").exists()
+        {
             return directory.to_path_buf();
         }
     }
@@ -637,13 +657,12 @@ fn load_with_sources(
         .and_then(Path::parent)
         .unwrap_or(&selected)
         .to_path_buf();
-    let project = config_path
-        .map(|path| absolute(path, cwd))
-        .unwrap_or_else(|| {
-            explicit_root
-                .unwrap_or_else(|| discover_config_directory(cwd))
-                .join(".solascope.toml")
-        });
+    let project = match config_path {
+        Some(path) => absolute(path, cwd),
+        None => {
+            default_config_path(&explicit_root.unwrap_or_else(|| discover_config_directory(cwd)))?
+        }
+    };
     let sources = global
         .into_iter()
         .map(|path| (path, false, true))
@@ -722,11 +741,15 @@ pub fn user_config_path() -> Result<PathBuf> {
     #[cfg(not(windows))]
     let home = dirs::home_dir();
     let home = home.ok_or_else(|| invalid("cannot determine the user home directory"))?;
-    Ok(home.join(".solascope").join(".solascope.toml"))
+    Ok(home.join(".solascope").join(CONFIG_FILE_NAME))
 }
 
 fn global_config_path() -> Result<PathBuf> {
     let path = user_config_path()?;
+    let directory = path
+        .parent()
+        .ok_or_else(|| invalid("invalid user configuration path"))?;
+    let path = default_config_path(directory)?;
     if !path.try_exists()? {
         if let Some(legacy) =
             dirs::config_dir().map(|directory| directory.join("solascope").join("config.toml"))
@@ -754,7 +777,7 @@ pub fn write_default_config(directory: &Path) -> Result<PathBuf> {
     project.remove("index_dir");
     let body = toml::to_string_pretty(&template)
         .map_err(|_| invalid("cannot render default configuration"))?;
-    let path = directory.join(".solascope.toml");
+    let path = directory.join(CONFIG_FILE_NAME);
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -894,6 +917,11 @@ mod tests {
             root.path().canonicalize().unwrap().join(".solascope")
         );
         let path = write_default_config(root.path()).unwrap();
+        assert_eq!(
+            path,
+            root.path().canonicalize().unwrap().join("config.toml")
+        );
+        assert!(!root.path().join(".solascope.toml").exists());
         let first = fs::read(&path).unwrap();
         let template = std::str::from_utf8(&first).unwrap();
         assert!(template.contains("Configured remote models are allowed by default"));
@@ -906,6 +934,113 @@ mod tests {
         assert_eq!(loaded.rerank.provider, "disabled");
         assert!(loaded.privacy.remote_opt_in);
         assert_eq!(loaded.search.mode, SearchMode::Hybrid);
+    }
+
+    #[test]
+    fn preferred_config_name_selects_one_file_and_falls_back_to_legacy() {
+        let root = tempdir().unwrap();
+        let preferred = root.path().join("config.toml");
+        let legacy = root.path().join(".solascope.toml");
+        assert_eq!(default_config_path(root.path()).unwrap(), preferred);
+        fs::write(&legacy, "[search]\nlimit=3\nlexical_top_k=7\n").unwrap();
+        assert_eq!(default_config_path(root.path()).unwrap(), legacy);
+        let config = load(root.path(), None, &[]).unwrap();
+        assert_eq!(config.search.limit, 3);
+        assert_eq!(config.search.lexical_top_k, 7);
+
+        fs::write(&preferred, "[search]\nlimit=5\n").unwrap();
+        assert_eq!(default_config_path(root.path()).unwrap(), preferred);
+        let config = load(root.path(), None, &[]).unwrap();
+        assert_eq!(config.search.limit, 5);
+        assert_eq!(
+            config.search.lexical_top_k,
+            Config::default().search.lexical_top_k
+        );
+        // Even malformed legacy content is ignored while the new name exists.
+        fs::write(&legacy, "not valid TOML").unwrap();
+        assert_eq!(load(root.path(), None, &[]).unwrap().search.limit, 5);
+        fs::write(&preferred, "not valid TOML").unwrap();
+        assert!(load(root.path(), None, &[]).is_err());
+        fs::remove_file(&preferred).unwrap();
+        fs::write(&legacy, "[search]\nlimit=3\n").unwrap();
+        assert_eq!(load(root.path(), None, &[]).unwrap().search.limit, 3);
+    }
+
+    #[test]
+    fn preferred_config_keeps_layer_precedence_and_explicit_paths() {
+        let root = tempdir().unwrap();
+        let settings = tempdir().unwrap();
+        let global = settings.path().join("config.toml");
+        fs::write(&global, "[search]\nlimit=2\nlexical_top_k=8\n").unwrap();
+        let legacy = root.path().join(".solascope.toml");
+        fs::write(&legacy, "[search]\nlimit=3\nlexical_top_k=9\n").unwrap();
+        fs::write(root.path().join("config.toml"), "[search]\nlimit=5\n").unwrap();
+        let config = load(root.path(), Some(&global), &[]).unwrap();
+        assert_eq!(config.search.limit, 5);
+        assert_eq!(config.search.lexical_top_k, 8);
+        fs::write(root.path().join(".env"), "SOLASCOPE__SEARCH__LIMIT=6\n").unwrap();
+        assert_eq!(
+            load(root.path(), Some(&global), &[]).unwrap().search.limit,
+            6
+        );
+        assert_eq!(
+            load(
+                root.path(),
+                Some(&global),
+                &[("SOLASCOPE__SEARCH__LIMIT", "7")]
+            )
+            .unwrap()
+            .search
+            .limit,
+            7
+        );
+        fs::remove_file(root.path().join(".env")).unwrap();
+        let explicit = load_with_sources(
+            Some(root.path()),
+            Some(&legacy),
+            root.path(),
+            Some(&global),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(explicit.search.limit, 3);
+        assert_eq!(explicit.search.lexical_top_k, 9);
+    }
+
+    #[test]
+    fn parent_config_discovery_keeps_nearest_directory_and_git_boundary() {
+        let root = tempdir().unwrap();
+        let cwd = root.path().join("src/deep");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::write(root.path().join("config.toml"), "[search]\nlimit=5\n").unwrap();
+        let inherited = load(&cwd, None, &[]).unwrap();
+        assert_eq!(inherited.search.limit, 5);
+        assert_eq!(inherited.project.root, cwd.canonicalize().unwrap());
+        let nearer = cwd.parent().unwrap();
+        fs::write(nearer.join(".solascope.toml"), "[search]\nlimit=3\n").unwrap();
+        assert_eq!(load(&cwd, None, &[]).unwrap().search.limit, 3);
+        fs::write(nearer.join("config.toml"), "[search]\nlimit=6\n").unwrap();
+        assert_eq!(load(&cwd, None, &[]).unwrap().search.limit, 6);
+        fs::create_dir(cwd.join(".git")).unwrap();
+        assert_eq!(
+            load(&cwd, None, &[]).unwrap().search.limit,
+            Config::default().search.limit
+        );
+    }
+
+    #[test]
+    fn init_creates_preferred_config_without_modifying_legacy() {
+        let root = tempdir().unwrap();
+        let legacy = root.path().join(".solascope.toml");
+        let original = "[search]\nlimit=3\n";
+        fs::write(&legacy, original).unwrap();
+        let path = write_default_config(root.path()).unwrap();
+        assert_eq!(path.file_name().unwrap(), "config.toml");
+        assert_eq!(fs::read_to_string(legacy).unwrap(), original);
+        assert_eq!(
+            load(root.path(), None, &[]).unwrap().search.limit,
+            Config::default().search.limit
+        );
     }
 
     #[test]

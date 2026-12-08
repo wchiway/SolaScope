@@ -313,6 +313,7 @@ impl Policy {
                     | ".kube"
                     | "secrets"
                     | "credentials"
+                    | "config.toml"
                     | ".solascope.toml"
                     | ".npmrc"
                     | ".pypirc"
@@ -603,6 +604,10 @@ mod tests {
             ".env",
             ".env.local",
             "nested/.env.production",
+            "config.toml",
+            ".solascope.toml",
+            "nested/config.toml",
+            "nested/.solascope.toml",
             "cert.pem",
             "private.key",
             ".ssh/id_rsa",

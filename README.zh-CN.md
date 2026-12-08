@@ -102,16 +102,18 @@ solascope init
 
 复用用户已授予的持续授权：其覆盖的工具调用、已配置 Embedding/重排及 MCP `index` / `reindex` 无需重复询问。需要自主调用且尚未授权时，在宿主客户端一次设置工具权限，并按需包含索引写入。隐私限制、敏感路径排除、显式禁用项和宿主权限策略仍然有效；SolaScope 不能关闭客户端提示或自行授予权限。详见[Agent 流程与持续授权](docs/mcp.md#agent-workflow-and-standing-authorization)。
 
-`init` 创建用户配置，已有文件保持不变：
+`init` 只创建默认用户 `config.toml`，已有文件保持不变：
 
 | 平台 | 用户配置 |
 | --- | --- |
-| Linux / macOS | `~/.solascope/.solascope.toml` |
-| Windows（PowerShell） | `$env:USERPROFILE\.solascope\.solascope.toml` |
+| Linux / macOS | `~/.solascope/config.toml` |
+| Windows（PowerShell） | `$env:USERPROFILE\.solascope\config.toml` |
+
+为兼容旧配置，用户设置先回退到同目录的 `.solascope.toml`，再回退到 `<系统配置目录>/solascope/config.toml`，只加载一份用户配置。仅有旧文件时，`init` 保留旧文件并创建使用默认值的新 `config.toml`，不会自动迁移。之后新文件优先，因此使用前请手动复制需要保留的设置。
 
 它不会创建项目配置，也不会将用户默认值绑定到当前项目。可以直接执行 `index` 使用内置默认值：默认递归扫描**执行命令时的当前目录及所有层级的子目录**，仍遵循忽略规则和隐私过滤。显式目录的优先级为命令位置参数、`--root`、进程环境变量 `SOLASCOPE__PROJECT__ROOT`；均未指定时使用当前目录，不自动扩大到上级 Git 根。
 
-项目 `.solascope.toml` 用于提供设置，也可以从上级目录发现或用 `--config` 指定。配置文件所在位置及 TOML / 同目录 `.env` 中的 `project.root` 都不改变扫描目录。`project.index_dir` 只指定索引数据保存位置。搜索、状态和监听使用相同的目录选择规则。
+项目 `config.toml` 用于提供设置。未显式指定扫描目录时，从当前目录向上查找最近含配置文件或 `.git` 边界的目录；在该目录中，`config.toml` 优先于旧名 `.solascope.toml`，仅在新文件不存在时使用旧文件，不合并两份配置。`--config FILE` 精确选择指定文件，可使用任意文件名，包括旧名。配置文件所在位置及 TOML / 同目录 `.env` 中的 `project.root` 都不改变扫描目录。`project.index_dir` 只指定索引数据保存位置。搜索、状态和监听使用相同的目录选择规则。
 
 创建可选的项目忽略文件：
 

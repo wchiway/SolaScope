@@ -86,11 +86,16 @@ fn init_json_reports_path_and_does_not_overwrite() {
     assert_eq!(
         Path::new(config),
         root.path()
-            .join("user-home/.solascope/.solascope.toml")
+            .join("user-home/.solascope/config.toml")
             .canonicalize()
             .unwrap()
     );
     assert!(!root.path().join(".solascope.toml").exists());
+    assert!(!root.path().join("config.toml").exists());
+    assert!(!root
+        .path()
+        .join("user-home/.solascope/.solascope.toml")
+        .exists());
     let original = std::fs::read(config).unwrap();
     assert!(!std::str::from_utf8(&original)
         .unwrap()
@@ -112,7 +117,7 @@ fn init_existing_config_reports_native_paths_for_both_entry_points() {
         .path()
         .join("user-home")
         .join(".solascope")
-        .join(".solascope.toml");
+        .join("config.toml");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let original = "# Existing user configuration must remain untouched.\n[log]\npersist = false\n";
     std::fs::write(&path, original).unwrap();
@@ -149,6 +154,110 @@ fn init_existing_config_reports_native_paths_for_both_entry_points() {
 }
 
 #[test]
+fn init_creates_new_config_and_preserves_existing_legacy_config() {
+    for binary in [SOLASCOPE, SAS] {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("user-home/.solascope");
+        std::fs::create_dir_all(&home).unwrap();
+        let legacy = home.join(".solascope.toml");
+        let original = "[search]\nlimit=3\n";
+        std::fs::write(&legacy, original).unwrap();
+        let report = json_ok(
+            command(binary, root.path())
+                .args(["init", "--json"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(
+            Path::new(report["config_path"].as_str().unwrap()),
+            home.join("config.toml").canonicalize().unwrap()
+        );
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), original);
+        assert!(!root.path().join("config.toml").exists());
+    }
+}
+
+#[test]
+fn user_config_prefers_new_name_then_legacy_and_project_settings_still_win() {
+    for binary in [SOLASCOPE, SAS] {
+        let root = fixture();
+        let home = root.path().join("user-home/.solascope");
+        std::fs::create_dir_all(&home).unwrap();
+        let legacy = home.join(".solascope.toml");
+        std::fs::write(&legacy, "[project]\nindex_dir='legacy-index'\n").unwrap();
+        json_ok(
+            command(binary, root.path())
+                .args(["index", "--json"])
+                .output()
+                .unwrap(),
+        );
+        assert!(home.join("legacy-index").is_dir());
+        std::fs::write(
+            home.join("config.toml"),
+            "[project]\nindex_dir='preferred-index'\n",
+        )
+        .unwrap();
+        std::fs::write(&legacy, "not valid TOML").unwrap();
+        json_ok(
+            command(binary, root.path())
+                .args(["index", "--json"])
+                .output()
+                .unwrap(),
+        );
+        assert!(home.join("preferred-index").is_dir());
+        std::fs::write(
+            root.path().join("config.toml"),
+            "[project]\nindex_dir='project-index'\n",
+        )
+        .unwrap();
+        json_ok(
+            command(binary, root.path())
+                .args(["index", "--json"])
+                .output()
+                .unwrap(),
+        );
+        assert!(root.path().join("project-index").is_dir());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn user_config_retains_platform_fallback_below_both_home_names() {
+    for binary in [SOLASCOPE, SAS] {
+        let root = fixture();
+        let platform = root.path().join("user-config/solascope");
+        std::fs::create_dir_all(&platform).unwrap();
+        std::fs::write(
+            platform.join("config.toml"),
+            "[project]\nindex_dir='platform-index'\n",
+        )
+        .unwrap();
+        json_ok(
+            command(binary, root.path())
+                .args(["index", "--json"])
+                .output()
+                .unwrap(),
+        );
+        assert!(platform.join("platform-index").is_dir());
+        let home = root.path().join("user-home/.solascope");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join(".solascope.toml"),
+            "[project]\nindex_dir='legacy-index'\n",
+        )
+        .unwrap();
+        std::fs::write(platform.join("config.toml"), "not valid TOML").unwrap();
+        json_ok(
+            command(binary, root.path())
+                .args(["index", "--json"])
+                .output()
+                .unwrap(),
+        );
+        assert!(home.join("legacy-index").is_dir());
+    }
+}
+
+#[test]
 fn ignore_json_creates_project_rules_without_overwriting() {
     for binary in [SOLASCOPE, SAS] {
         let root = tempfile::tempdir().unwrap();
@@ -175,7 +284,7 @@ fn ignore_json_creates_project_rules_without_overwriting() {
         assert!(!root.path().join(".solascope.toml").exists());
         assert!(!root
             .path()
-            .join("user-home/.solascope/.solascope.toml")
+            .join("user-home/.solascope/config.toml")
             .exists());
 
         let rules = "generated/\n*.log\n!important.log\n";
@@ -384,7 +493,7 @@ fn user_initialization_is_shared_but_index_roots_remain_project_specific() {
     );
     let expected = home
         .path()
-        .join(".solascope/.solascope.toml")
+        .join(".solascope/config.toml")
         .canonicalize()
         .unwrap();
     assert_eq!(

@@ -46,7 +46,7 @@ struct QualityArgs {
     /// Annotated queries: a JSON array of {category, query, path, symbol, start_line?, end_line?}.
     #[arg(long, value_name = "FILE")]
     queries: PathBuf,
-    /// Configuration file to use instead of <root>/.solascope.toml.
+    /// Configuration file to use instead of <root>/config.toml (legacy filename supported).
     #[arg(long, value_name = "TOML")]
     config: Option<PathBuf>,
     /// Results requested per query (1..=100).
@@ -69,7 +69,7 @@ struct PerfArgs {
     /// Without it that section is skipped.
     #[arg(long, value_name = "FILE")]
     queries: Option<PathBuf>,
-    /// Configuration file to use instead of <root>/.solascope.toml.
+    /// Configuration file to use instead of <root>/config.toml (legacy filename supported).
     #[arg(long, value_name = "TOML")]
     config: Option<PathBuf>,
     /// Measured repetitions per query and variant, after one separate first run.

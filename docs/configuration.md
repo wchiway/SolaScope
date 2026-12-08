@@ -7,16 +7,24 @@ Configuration sources apply in this order, from highest to lowest priority:
 1. Command-line options and arguments, including the positional path, `--root`, `--config`, `--limit`, and `--mode`.
 2. Existing process environment variables named `SOLASCOPE__<SECTION>__<FIELD>`.
 3. The `.env` file beside the project configuration, or beside the file selected by `--config`.
-4. Project configuration: `.solascope.toml` in an explicitly selected source directory; otherwise the nearest configuration found from the current directory upward, stopping at a Git root. `--config` selects a specific file.
+4. Project configuration: `config.toml` in an explicitly selected source directory; otherwise search upward from the current directory to the nearest directory containing a configuration or a `.git` boundary. Filename compatibility is described below. `--config FILE` selects exactly that file, with any filename.
 5. The `.env` file beside the user configuration.
-6. User configuration: `~/.solascope/.solascope.toml` on Linux/macOS, or `$env:USERPROFILE\.solascope\.solascope.toml` on Windows (PowerShell syntax).
+6. User configuration: `~/.solascope/config.toml` on Linux/macOS, or `$env:USERPROFILE\.solascope\config.toml` on Windows (PowerShell syntax), with the compatibility fallbacks described below.
 7. Built-in defaults.
 
-`solascope init` / `sas init` creates only the user configuration described above. It does not write files to the project directory or overwrite an existing configuration. The generated file omits `project.root` and `project.index_dir`, so indexing and search continue to use the current project or `--root`. Project configuration is an optional override for advanced use; `init` no longer accepts a positional project path.
+`solascope init` / `sas init` creates only the default user `config.toml` described above. It does not write files to the project directory or overwrite an existing `config.toml`. The generated file omits `project.root` and `project.index_dir`, so indexing and search continue to use the current project or `--root`. Project configuration is an optional override for advanced use; `init` no longer accepts a positional project path.
 
 If `init` reports `already exists and was left unchanged`, it refused to overwrite the user configuration and returned exit code 2. This message does not mean the existing configuration is invalid. Skip `init` and connect the MCP server using the existing settings, then call MCP `index` under index-write authorization. CLI indexing remains available for terminal use.
 
-If the new user configuration does not exist, SolaScope reads the legacy `<system-config-directory>/solascope/config.toml` for compatibility. It does not move or rewrite that file, or merge the new and legacy user configurations.
+For compatibility, automatic project loading accepts the legacy `.solascope.toml` as well as `config.toml`. Discovery selects the nearest directory containing either name or a `.git` boundary before choosing a filename: `config.toml` wins in that directory, and the old file is used only if the new file is absent. A nearer legacy file therefore takes precedence over a new-name file farther up the tree. Only one project file is loaded; the two filenames are never merged. Explicit `--config` selection bypasses filename discovery and can still select a legacy file directly.
+
+User configuration lookup tries these paths in order, stopping at the first existing file:
+
+1. `~/.solascope/config.toml`, or `$env:USERPROFILE\.solascope\config.toml` on Windows.
+2. The legacy `.solascope.toml` in that same user directory.
+3. The legacy platform path `<system-config-directory>/solascope/config.toml` (the platform's `dirs::config_dir()` directory).
+
+Only one user file is loaded; these paths are never merged. Existing legacy files are not moved or rewritten. If only a legacy user file exists, `init` creates the new user `config.toml` with defaults, not migrated settings. **The new file then shadows the legacy file.** Copy any settings you want to retain into the new file before using it, or select the legacy file explicitly with `--config`.
 
 Unknown fields and unknown `SOLASCOPE__*` variables are rejected to catch typos. Relative paths declared in TOML and `.env` files are resolved from the directory containing each file. Relative paths in process environment variables and command-line arguments are resolved from the current working directory. `log.output = "stderr"` names a stream and is not resolved as a file path.
 
@@ -46,7 +54,7 @@ The user configuration can use this layout:
 
 ```text
 ~/.solascope/
-├── .solascope.toml
+├── config.toml
 └── .env
 ```
 
@@ -67,7 +75,7 @@ Each CLI invocation reloads these files. Restart MCP/watch services after changi
 
 ## Fields
 
-`solascope init` generates the default user configuration, omitting the project-specific `project.root` and `project.index_dir` values. Configure cloud embedding and reranking providers once for the preferred MCP workflow. `privacy.remote_opt_in` defaults to `true`, so configured remote models run without an additional service opt-in. Providers remain `disabled` until configured; the bare defaults still start without a model service and transmit no source. Existing files, including an explicit `remote_opt_in = false`, are preserved.
+`solascope init` generates the default user configuration, omitting the project-specific `project.root` and `project.index_dir` values. Configure cloud embedding and reranking providers once for the preferred MCP workflow. `privacy.remote_opt_in` defaults to `true`, so configured remote models run without an additional service opt-in. Providers remain `disabled` until configured; the bare defaults still start without a model service and transmit no source. An existing user `config.toml`, including any explicit `remote_opt_in = false`, is preserved.
 
 ### project
 
@@ -321,7 +329,7 @@ Index progress is not a persistent checkpoint. New embeddings are published with
 
 The following names are excluded at every path level, case-insensitively. Configuration cannot override these exclusions:
 
-- Version control and index files: `.git`, `.hg`, `.svn`, `.solascope`, `.solascope.toml`
+- Version control, index, and configuration files: `.git`, `.hg`, `.svn`, `.solascope`, `config.toml`, and the legacy `.solascope.toml`
 - Build outputs and dependencies: `target`, `node_modules`, `vendor`, `deps`, `build`, `dist`, `.venv`, `venv`, `__pycache__`, `.mypy_cache`, `.pytest_cache`, `.next`, `coverage`, `.cache`
 - Credentials: `.env`, `.env.*`, `.ssh`, `.aws`, `.gnupg`, `.kube`, `secrets`, `credentials`, `.npmrc`, `.pypirc`, `.netrc`, `credentials.json`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, and the suffixes `.pem`, `.key`, `.p12`, `.pfx`, `.keystore`
 

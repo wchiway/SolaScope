@@ -1,6 +1,7 @@
 /target/
 /dist/
 **/.solascope/
+/config.toml
 **/.solascope.toml
 **/.env
 **/.env.*

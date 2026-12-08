@@ -1,12 +1,13 @@
 # Support and limitations
 
-Source version: v0.1.2 (unreleased). MCP-first guidance, remote-enabled defaults, and configurable context pagination below describe the v0.1.2 source and may not be available in published GitHub Release binaries. Changing the source version and pushing `main` do not publish GitHub assets. Existing installations and running MCP sessions are not updated automatically.
+Source version: v0.1.2 (unreleased). MCP-first guidance, remote-enabled defaults, the default `config.toml` filename, and configurable context pagination below describe the v0.1.2 source and may not be available in published GitHub Release binaries. Changing the source version and pushing `main` do not publish GitHub assets. Existing installations and running MCP sessions are not updated automatically.
 
 ## Features
 
 | Area | Support |
 | --- | --- |
 | CLI | `solascope` and `sas` share an implementation for indexing, search, symbols, context, diagnostics, and watching |
+| Configuration | Default user/project filename `config.toml`, legacy-name fallback without merging, exact-path `--config`, and user-only `init` that creates defaults rather than migrating legacy settings; see [configuration](configuration.md#sources-and-precedence) |
 | Parsing | Definition extraction for Rust, Python, JavaScript/JSX, TypeScript/TSX, and Go; line-based chunks for other text |
 | Storage | SQLite/FTS5, incremental updates, schema migrations, vector caches, a single writer, and read-transaction snapshots |
 | Retrieval | Lexical, symbol, and exact-vector retrieval with RRF fusion; results include line ranges, match sources, and stale status |
