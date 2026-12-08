@@ -1,6 +1,6 @@
 # Support and limitations
 
-Source version: v0.1.2 (unreleased). MCP-first guidance, remote-enabled defaults, the default `config.toml` filename, and configurable context pagination below describe the v0.1.2 source and may not be available in published GitHub Release binaries. Changing the source version and pushing `main` do not publish GitHub assets. Existing installations and running MCP sessions are not updated automatically.
+Source version: v0.1.3 (unreleased). MCP-first guidance, remote-enabled defaults, the default `config.toml` filename, and configurable context pagination below describe the v0.1.3 source and may not be available in published GitHub Release binaries. Changing the source version and pushing `main` do not publish GitHub assets. Existing installations and running MCP sessions are not updated automatically.
 
 ## Features
 
