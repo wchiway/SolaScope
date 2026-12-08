@@ -12,9 +12,11 @@ Source version: v0.1.2 (unreleased). MCP-first guidance, remote-enabled defaults
 | Retrieval | Lexical, symbol, and exact-vector retrieval with RRF fusion; results include line ranges, match sources, and stale status |
 | Embeddings | Ollama, generic/OpenAI-compatible APIs, DashScope, and SiliconFlow |
 | Reranking | Generic compatible HTTP services, DashScope, SiliconFlow, and optional FastEmbed/ONNX |
-| MCP | Primary agent interface: four read-only lookup tools plus one-shot `index` and `reindex` mutations over stdio; proactive MCP-first instructions, configured cloud retrieval by default, typed outputs, tool annotations, and per-call project selection |
+| MCP | Primary agent interface: four read-only lookup tools plus one-shot `index` and `reindex` index writes over stdio; instructions prioritize direct MCP discovery/recovery without waiting for the user to name tools, configured cloud retrieval, reuse of existing standing authorization, typed outputs, tool annotations, and per-call project selection |
 | Context | Configurable JSON-byte and optional line budgets, revision-safe whole-line pagination, independently bounded streaming/full-file validation, and cooperative cancellation |
 | Evaluation | Labeled-query quality metrics, indexing times, query percentiles, and Linux resident-memory sampling |
+
+The [MCP workflow](mcp.md#agent-workflow-and-standing-authorization) is `index_status` → MCP `index` for missing/outdated indexes or stale results → `search_code` / `find_symbol` → `get_code_context` before claims or edits. Normal searches omit `mode` and `rerank`; `reindex` is for an intended full rebuild, including incompatible embedding settings. Agents recover through MCP; only when MCP is unavailable do they report the limitation and fall back to local inspection. Existing user-granted authorization covers tool calls, configured embedding/reranking, and index writes within its scope without repeated confirmation; it is not assumed for an unfamiliar client. Privacy, sensitive-path rules, explicit disablement, and host permission policy still apply. The server cannot disable client prompts or grant itself permission.
 
 See [configuration](configuration.md), [architecture](architecture.md), and [recorded benchmarks](benchmarks.md) for details.
 

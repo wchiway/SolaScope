@@ -105,12 +105,20 @@ impl NativeClient {
         for guidance in [
             "primary MCP interface",
             "Use them proactively",
+            "Choose and call the appropriate MCP tool yourself",
+            "do not merely recommend MCP",
+            "Do not ask the user again to approve a covered MCP call",
+            "configured embedding/reranking request",
+            "Standing authorization for all SolaScope MCP tools includes index and reindex",
             "Omit mode and rerank",
             "cloud embeddings and reranking run automatically",
             "privacy.remote_opt_in=false",
             "Use existing standing authorization",
+            "If index writes are outside existing authorization",
             "cannot override the host client's permission policy",
             "Reserve the CLI for installation, continuous watch, diagnostics",
+            "Missing or stale indexes do not mean MCP is unavailable",
+            "A denied tool call must not be bypassed",
         ] {
             assert!(instructions.contains(guidance), "{instructions}");
         }
@@ -198,6 +206,15 @@ async fn native_json_rpc_initialization_schema_calls_errors_and_eof() {
         ]
     );
     for tool in tools {
+        let description = tool["description"].as_str().unwrap();
+        assert!(
+            description.contains("Use this MCP tool autonomously under existing authorization"),
+            "{tool}"
+        );
+        assert!(
+            description.contains("do not ask the user again for a covered call"),
+            "{tool}"
+        );
         let writes_index = matches!(tool["name"].as_str(), Some("index" | "reindex"));
         assert_eq!(tool["annotations"]["readOnlyHint"], !writes_index, "{tool}");
         assert_eq!(

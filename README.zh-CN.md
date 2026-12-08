@@ -98,9 +98,9 @@ solascope init
 }
 ```
 
-Agent 应直接调用 MCP：用 `index_status` 检查项目，用 `index` 建立或更新索引，用 `search_code` 发现代码，再用 `get_code_context` 核验源码。普通搜索传入 `{ "query": "where are database transactions committed" }` 即可；省略 `mode` 和 `rerank`，自动使用已配置的混合检索与云端模型。已知定义名时使用 `find_symbol`。
+任务需要理解仓库时，Agent 应自行优先调用 SolaScope MCP，不等用户点名、不只推荐工具，也不先执行 Shell 命令或大范围扫描文件系统。流程为 `index_status` → 索引缺失、过旧或结果标记 `stale` 时调用 MCP `index` → `search_code` / `find_symbol` → 在作出判断或编辑前用 `get_code_context` 核验。普通搜索传入 `{ "query": "where are database transactions committed" }` 即可；省略 `mode` 和 `rerank`，自动使用已配置的混合检索与云端模型。已知定义名时使用 `find_symbol`；仅在明确需要全量重建（包括 Embedding 设置不兼容）时使用 `reindex`。工具错误通过相关 MCP 工具恢复；仅 MCP 不可用时报告限制并降级为本地检查。
 
-需要自主调用时，在宿主客户端一次设置 SolaScope 工具权限，并按需包含索引写入。持续授权覆盖的调用无需重复确认模型使用。SolaScope 无法绕过宿主权限弹窗；详见[Agent 流程与持续授权](docs/mcp.md#agent-workflow-and-standing-authorization)。
+复用用户已授予的持续授权：其覆盖的工具调用、已配置 Embedding/重排及 MCP `index` / `reindex` 无需重复询问。需要自主调用且尚未授权时，在宿主客户端一次设置工具权限，并按需包含索引写入。隐私限制、敏感路径排除、显式禁用项和宿主权限策略仍然有效；SolaScope 不能关闭客户端提示或自行授予权限。详见[Agent 流程与持续授权](docs/mcp.md#agent-workflow-and-standing-authorization)。
 
 `init` 创建用户配置，已有文件保持不变：
 
@@ -221,7 +221,18 @@ solascope mcp
 }
 ```
 
-服务提供四个只读检索工具（`search_code`、`find_symbol`、`get_code_context` 和 `index_status`），以及单次索引维护工具 `index` 和 `reindex`。初始化指引和工具描述要求 Agent 主动优先使用 MCP、保持已配置云端检索开启，并复用持续授权，而不是为每次已授权调用重复询问。工具选择和权限仍由宿主客户端控制；远程模型设置不等同于索引写入授权。
+初始化指引和工具描述将 MCP 明确为 Agent 理解仓库与恢复索引的首选，自动使用已配置的云端检索，并复用已有持续授权。六个工具各有职责：
+
+| 工具 | 用途与索引读写边界 |
+| --- | --- |
+| `index_status` | 只读：检查实际项目、索引代际、数量和待处理任务 |
+| `search_code` | 只读：按问题、行为、关键词或报错发现代码，使用已配置的 Embedding/重排 |
+| `find_symbol` | 只读：定位已知定义并进行有限拼写纠错，不调用模型 |
+| `get_code_context` | 读取当前源码，在判断或编辑前核验位置，无需索引 |
+| `index` | 写入：单次创建、迁移或增量更新索引 |
+| `reindex` | 写入：执行明确需要的全量重建，包括刷新近似复用的路径迁移向量 |
+
+只有 `index` 和 `reindex` 写入索引数据，不修改项目源码；服务启动和检索工具从不创建、迁移或更新索引。
 
 每个工具都可通过可选 `root` 选择项目目录；省略或传入 `null` 时使用服务启动默认项目，各项目索引默认位于 `.solascope/`。MCP 索引操作遵循隐私设置、写入锁和原子发布。服务启动时不会写入索引，也不提供监听模式。上下文工具无需索引即可读取当前源码。Agent 指引、授权、参数、报告和恢复方式见 [MCP 文档](docs/mcp.md)。
 

@@ -98,9 +98,9 @@ Connect your coding client's MCP server configuration:
 }
 ```
 
-The agent should use MCP tools directly: `index_status` to check the project, `index` to create or update its index, `search_code` for discovery, and `get_code_context` to verify source. For a normal search, send `{ "query": "where are database transactions committed" }`; omit `mode` and `rerank` to use configured hybrid/cloud retrieval automatically. Use `find_symbol` when the definition name is known.
+When a task needs repository understanding, the agent should proactively call SolaScope MCP—not wait for the user to name it, merely recommend it, or start with shell commands or broad filesystem scans. Follow `index_status` → MCP `index` if missing/outdated or results are stale → `search_code` / `find_symbol` → `get_code_context` before making claims or edits. For a normal search, send `{ "query": "where are database transactions committed" }`; omit `mode` and `rerank` to use configured hybrid/cloud retrieval automatically. Use `find_symbol` for known definitions and `reindex` only for an intended full rebuild, including incompatible embedding settings. Recover errors through the relevant MCP tool; only if MCP is unavailable, report the limitation and fall back to local inspection.
 
-Configure the host client's SolaScope tool permissions once if you want autonomous use, including index writes when appropriate. Calls covered by standing authorization do not need a fresh model-use confirmation. SolaScope cannot override host permission prompts; see the [agent workflow and authorization guide](docs/mcp.md#agent-workflow-and-standing-authorization).
+Reuse existing user-granted standing authorization without asking again for covered tool calls, configured embeddings/reranking, or MCP `index` / `reindex`. For autonomous use, set host-client tool permissions once if not already authorized, including index writes as appropriate. Privacy restrictions, sensitive-path exclusions, explicit disablement, and host permission policy still apply; SolaScope cannot disable client prompts or grant itself permission. See the [agent workflow and authorization guide](docs/mcp.md#agent-workflow-and-standing-authorization).
 
 `init` creates a user configuration file and leaves an existing file untouched:
 
@@ -221,7 +221,18 @@ A client configuration can use:
 }
 ```
 
-The server exposes four read-only lookup tools (`search_code`, `find_symbol`, `get_code_context`, and `index_status`) plus `index` and `reindex` for one-shot index maintenance. Its initialization instructions and tool descriptions direct agents to use MCP proactively, keep configured cloud retrieval enabled, and reuse standing authorization instead of asking again for every covered call. Host clients still choose tools and enforce permissions; remote-model settings do not grant index-write permission.
+The server's initialization instructions and tool descriptions make MCP the agent's first choice for repository discovery and recovery, with configured cloud retrieval and reuse of existing standing authorization. The six tools have distinct roles:
+
+| Tool | Purpose and index access |
+| --- | --- |
+| `index_status` | Read-only: inspect the resolved project, index generation, counts, and pending jobs |
+| `search_code` | Read-only: discover code by question, behavior, keyword, or error; use configured embeddings/reranking |
+| `find_symbol` | Read-only: locate named definitions and correct limited spelling errors without model calls |
+| `get_code_context` | Read current source to verify locations before claims or edits; no index required |
+| `index` | Write: create, migrate, or incrementally update the index in one pass |
+| `reindex` | Write: perform an explicitly intended full rebuild, including refreshing approximate relocated vectors |
+
+Only `index` and `reindex` write index data, not project source; startup and lookup tools never create, migrate, or update indexes.
 
 Every tool accepts an optional `root` to select a project directory; omitted or `null` uses the server's startup default, and each project's index defaults to its `.solascope/` directory. MCP indexing applies privacy settings, the writer lock, and atomic publication. Startup does not create or update an index, and MCP tools do not provide watch mode. Context reads current source without an index. See [MCP integration](docs/mcp.md) for agent instructions, authorization, parameters, reports, and recovery.
 
