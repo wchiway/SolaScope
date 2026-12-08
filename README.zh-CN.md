@@ -57,17 +57,9 @@ sas update --check
 
 两个命令都会在当前可执行文件所在目录同时更新 `solascope` 和 `sas`。更新器获取 GitHub 最新正式 Release，验证 SHA-256 和暂存程序版本，保留配置及索引。不会降级到旧版本；`--force` 可重新安装同一版本。不调用 sudo 或远程安装脚本。Windows 更新前请关闭已有 MCP/watch 会话；旧程序仍在运行时，可能留下需要退出后清理的备份目录，命令会报告路径。详见[自更新说明](docs/installation.md#self-update)。
 
-### 从 crates.io 安装
-
-从注册表安装两个 CLI 入口：
-
-```bash
-cargo install solascope-cli --version 0.1.1 --locked
-```
-
-此方式编译源码，需要 Rust/Cargo、原生 C/C++ 构建工具，以及平台 SDK 或开发头文件。Windows MSVC 使用 Visual Studio C++ Build Tools 和 Windows SDK，macOS 使用 Xcode Command Line Tools，Linux/WSL 使用对应的编译器和链接器工具。上面的预编译安装器无需开发环境。
-
 ### 从源码安装
+
+源码构建需要 Rust/Cargo、原生 C/C++ 构建工具，以及平台 SDK 或开发头文件。Windows MSVC 使用 Visual Studio C++ Build Tools 和 Windows SDK，macOS 使用 Xcode Command Line Tools，Linux/WSL 使用对应的编译器和链接器工具。上面的预编译安装器无需开发环境。
 
 在本地源码目录安装两个 CLI 入口：
 
@@ -260,7 +252,7 @@ cargo fmt --all -- --check
 
 GitHub Actions 已配置在 Linux、macOS、Windows 上执行工作区格式检查、Clippy、默认测试和打包测试，`local-rerank` 测试单独在 Linux 任务运行。所有检查通过后，可复用工作流构建两个 CLI 二进制，并连同公开文档及 `SHA256SUMS` 打包：Unix 使用 `.tar.gz`，Windows 使用 `.zip`，按版本和 Rust target 命名。工作流复用 Rust 依赖缓存，并取消被新提交替代的旧运行。
 
-推送 `v0.1.2` 这样的版本 tag 后，工作流自动校验它与工作区版本一致且提交属于 `main` 历史，对该提交运行可复用的 CI/打包流程，并在全部资产验证通过后正式发布 **GitHub Release**。Unix 归档内包含 `install.sh`，Windows ZIP 内包含 `install.ps1`/`install.cmd`；三份安装脚本也作为独立资产发布。合并的 `SHA256SUMS` 覆盖三个归档和三份安装脚本，加上校验文件共七个资产。配置仓库 Secret `DEEPSEEK_API_KEY` 后，Description 通过 DeepSeek Responses 接口生成摘要，默认模型为 `deepseek-flash`；缺少密钥或接口失败时保留事实性提交记录，不阻断已验证的发行。已有 Release/tag 不会被覆盖。配置、按 tag 重试、隐私、预发布及验证边界见[发布操作说明](docs/releases.md)。GitHub Release 工作流不会发布到 crates.io；注册表发布由维护者单独手动执行。
+推送 `v0.1.2` 这样的版本 tag 后，工作流自动校验它与工作区版本一致且提交属于 `main` 历史，对该提交运行可复用的 CI/打包流程，并在全部资产验证通过后正式发布 **GitHub Release**。Unix 归档内包含 `install.sh`，Windows ZIP 内包含 `install.ps1`/`install.cmd`；三份安装脚本也作为独立资产发布。合并的 `SHA256SUMS` 覆盖三个归档和三份安装脚本，加上校验文件共七个资产。配置仓库 Secret `DEEPSEEK_API_KEY` 后，Description 通过 DeepSeek Responses 接口生成摘要，默认模型为 `deepseek-flash`；缺少密钥或接口失败时保留事实性提交记录，不阻断已验证的发行。已有 Release/tag 不会被覆盖。配置、按 tag 重试、隐私、预发布及验证边界见[发布操作说明](docs/releases.md)。
 
 发行工具测试也可使用 Python 3.11 或更新版本在本地运行：
 

@@ -1,6 +1,6 @@
 # Support and limitations
 
-Source version: v0.1.2 (unreleased). Published version: v0.1.1. MCP-first guidance, remote-enabled defaults, and configurable context pagination below describe the v0.1.2 source, not the published v0.1.1 binaries. Changing the source version and pushing `main` do not publish GitHub assets or crates.io packages. Existing installations and running MCP sessions are not updated automatically.
+Source version: v0.1.2 (unreleased). MCP-first guidance, remote-enabled defaults, and configurable context pagination below describe the v0.1.2 source and may not be available in published GitHub Release binaries. Changing the source version and pushing `main` do not publish GitHub assets. Existing installations and running MCP sessions are not updated automatically.
 
 ## Features
 
@@ -48,7 +48,6 @@ Local-mock and filesystem tests cover metadata/redirect/checksum/archive rejecti
 - Rust caches are separated by job/platform/build policy and saved only for `main`; superseded ordinary CI runs are cancelled. Release publication is serialized and is not cancelled during uploads.
 - Archive and collection tests cover exact public content, executable permissions on Unix, combined archive/installer checksums, missing platforms, version mismatches, invalid inputs, and symlink rejection. Additional Python tests cover tag validation and bounded author-free changelog facts, PE dependencies, and DeepSeek Responses success/fallback/malformed/incomplete/error contracts. All Python release tooling uses the standard library.
 - `release.yml` validates an existing version tag, runs CI on that commit, and collects only same-run assets. It optionally generates a description with DeepSeek, creates a temporary draft, verifies uploaded assets, and publishes automatically. Only publishing has `contents: write`; only description generation receives `DEEPSEEK_API_KEY`. Collection never executes downloaded package binaries; native installation smoke tests execute the binaries built in the same packaging job.
-- The GitHub Release workflow does not publish to crates.io; registry publication is a separate manual maintainer operation. All eight v0.1.1 packages are published and not yanked; see [crates.io publication](#cratesio-publication).
 
 | Native platform | Runner | Archive |
 | --- | --- | --- |
@@ -65,26 +64,6 @@ Configure the optional repository secret `DEEPSEEK_API_KEY` and optional variabl
 To retry, rerun the failed workflow or dispatch `release.yml` on its existing version tag, for example `gh workflow run release.yml --ref v0.1.1`. Branch dispatch is rejected. SemVer prerelease tags publish as prereleases and do not become latest. See the [release guide](releases.md) for configuration, failure recovery, privacy, and exact operations, and the [installation guide](installation.md) for Unix/Windows online and offline installation.
 
 Local validation covers workflow/ShellCheck linting and shell formatting, package content and checksum inspection, isolated Python tag/release-note tests, real Linux archive installation, POSIX installer fixtures, and Windows PowerShell 5.1 installer fixtures. These checks do not establish successful remote artifact downloads, GitHub token permissions, live DeepSeek requests, publication, or clean-machine release binary execution.
-
-### crates.io publication
-
-On 2026-11-22, `solascope-core`, `solascope-config`, `solascope-scanner`, `solascope-parser`, `solascope-models`, `solascope-storage`, `solascope-engine`, and `solascope-cli` v0.1.1 were published and confirmed not yanked. The benchmark remains source-only (`publish = false`).
-
-```bash
-cargo install solascope-cli --version 0.1.1 --locked
-solascope --version
-sas --version
-```
-
-Both entry points belong to `solascope-cli`. Source installation requires Rust/Cargo plus the native compiler/linker and platform SDK or development headers. Rust 1.99 has been used for validation; an earlier minimum supported toolchain is not established.
-
-Publishing preparation changes package metadata and pins internal registry dependencies to `=0.1.1`. Packaged Rust source, SQL migrations, and external dependency versions match GitHub tag `v0.1.1`; the tag was not moved. All eight packages passed verified multi-package dry-runs with both default and `local-rerank` features. Archive inspection checked README/license content, sensitive-file exclusions, and required embedded migrations, and registry checksums match the audited archives.
-
-A fresh `cargo install solascope-cli --version 0.1.1 --locked` from crates.io succeeded into a temporary installation root on Linux/WSL x86_64. Both installed entry points reported `solascope 0.1.1`; a raw stdio MCP client confirmed all six tools, output schemas, and read/write annotations, and startup did not create an index. The verification did not call models or replace the existing installation. Windows/macOS registry installation and live local ONNX inference remain unverified.
-
-Publication is non-atomic and published versions cannot be overwritten. Verify the whole selected dependency graph before uploading, publish dependencies before dependents with the CLI last, and inspect registry state before resuming an interrupted attempt. This process does not automatically update the existing local installation or establish Windows/macOS registry installation or local ONNX inference.
-
-The engine's archived quality test refers to fixtures outside its package; run that test from the repository checkout. Normal CLI installation is unaffected.
 
 ## Current limitations
 
