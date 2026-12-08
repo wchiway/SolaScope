@@ -85,6 +85,8 @@ cargo build --release --locked -p solascope-cli --bins
 solascope init
 ```
 
+生成路径、可选项目配置、自定义文件及旧文件名迁移步骤见[创建配置文件说明](docs/configuration.md#create-a-configuration)。
+
 在编码客户端配置 MCP 服务：
 
 ```json

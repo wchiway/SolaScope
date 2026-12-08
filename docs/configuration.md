@@ -1,5 +1,57 @@
 # Configuration
 
+## Create a configuration
+
+### Create shared user defaults
+
+Run either CLI entry point once:
+
+```bash
+solascope init
+# Equivalent: sas init
+```
+
+The command creates the user directory if needed and writes `config.toml` with the built-in defaults:
+
+| Platform | Created file |
+| --- | --- |
+| Linux / macOS | `~/.solascope/config.toml` |
+| Windows (PowerShell) | `$env:USERPROFILE\.solascope\config.toml` |
+
+For machine-readable output, use `solascope init --json` **instead of** the command above. Its `config_path` field identifies the created file. If that file already exists, `init` leaves it unchanged and returns exit code 2; edit the existing file rather than rerunning initialization. No project configuration or index is created, and the generated user defaults do not record the current source directory or index directory.
+
+Open the file in your editor and change only the settings you need. Providers start as `disabled`; initialization alone makes no model requests. To enable cloud retrieval, use the [provider examples](#examples) and put credentials in the [neighboring `.env` file](#a-env-file-beside-the-configuration), not in TOML. Configured remote models are allowed by default and may send source to the provider and incur charges; set `privacy.remote_opt_in = false` if remote calls must be blocked.
+
+### Create optional project settings
+
+`init` creates user defaults, not project settings. To override settings for one repository, manually create a UTF-8 `config.toml` in that repository after checking that the file does not already exist. A small override can contain only the fields you want to change:
+
+```toml
+[project]
+exclude = ["generated/**"]
+
+[search]
+limit = 10
+```
+
+Run commands from that repository, or select it with `--root`. The project file overrides user defaults; omitted settings retain the lower-priority values. Do not copy a project-specific `root` into user defaults: configuration files do not select the source directory. The [source-directory rules](#source-directory-and-configuration-location) explain parent discovery and index storage.
+
+`config.toml`, the legacy `.solascope.toml`, and `.env` are excluded from indexing and context reads. Keep private configuration and credentials out of version control; add an appropriate ignore rule in repositories you configure.
+
+### Select a custom file or retain legacy settings
+
+To use a settings file with any name, pass its exact path:
+
+```bash
+solascope --config ./settings.toml doctor
+```
+
+This checks configuration and index diagnostics without requesting a model probe. It loads the specified file and its sibling `.env` in place of automatic project-file discovery; user defaults and higher-priority process/CLI overrides still apply. The source directory remains the current directory unless explicitly selected.
+
+Automatic loading prefers `config.toml` over `.solascope.toml` **within the same configuration directory**, without merging the two files. An existing legacy file still works when the new file is absent. To retain legacy settings during migration, inspect the old file and manually transfer the desired settings into the new one; do not overwrite an existing `config.toml`. Running `init` with only a legacy user file present creates new defaults, not a migrated copy, and the new file then shadows the old file. See [sources and precedence](#sources-and-precedence) for user/platform fallbacks and project discovery.
+
+Each CLI invocation reloads configuration. Restart an existing MCP/watch service after edits; key-only changes do not require an index rebuild, but embedding compatibility changes may require one.
+
 ## Sources and precedence
 
 Configuration sources apply in this order, from highest to lowest priority:

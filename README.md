@@ -85,6 +85,8 @@ Create user defaults once, then configure your preferred cloud embedding and rer
 solascope init
 ```
 
+See [creating configuration files](docs/configuration.md#create-a-configuration) for the generated paths, optional project settings, custom files, and legacy-name migration.
+
 Connect your coding client's MCP server configuration:
 
 ```json
