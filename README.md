@@ -12,7 +12,7 @@ Configure cloud embeddings and reranking once, then let MCP search use them auto
 - **Independent model providers.** Choose embedding and reranking services separately, including Ollama, OpenAI-compatible APIs, DashScope, SiliconFlow, and optional local ONNX reranking.
 - **One search engine.** The CLI, MCP server, and benchmark tools share the same indexing and retrieval implementation.
 
-[GitHub Releases v0.1.2](https://github.com/wchiway/SolaScope/releases/tag/v0.1.2) provides prebuilt packages for Windows x64, Linux x64 (glibc), and Apple Silicon Macs. This release includes configurable context budgets and pagination. The latest `solascope-cli` version on crates.io is **0.1.1**. See [support and limitations](docs/implementation-status.md) for the tested scope.
+Current version: **0.1.3**. [GitHub Releases v0.1.3](https://github.com/wchiway/SolaScope/releases/tag/v0.1.3) provides prebuilt packages for Windows x64, Linux x64 (glibc), and Apple Silicon Macs. This version includes the default `config.toml` filename with legacy-name compatibility, clearer autonomous MCP-first guidance, and configurable context budgets and pagination. See [support and limitations](docs/implementation-status.md) for the tested scope.
 
 ## Architecture at a glance
 
@@ -41,7 +41,7 @@ Execute the [remote installer](https://raw.githubusercontent.com/wchiway/SolaSco
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh
 # Optional: select a published version and binary directory.
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh -s -- --version 0.1.2 --bin-dir "$HOME/.local/bin"
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh -s -- --version 0.1.3 --bin-dir "$HOME/.local/bin"
 ```
 
 These commands execute the script from remote `main`; installation still downloads the binary archive from a published release.
@@ -265,7 +265,7 @@ cargo fmt --all -- --check
 
 GitHub Actions is configured to run workspace formatting, Clippy, default tests, and package tests on Linux, macOS, and Windows, with `local-rerank` tests in a separate Linux job. After all checks pass, a reusable workflow builds both CLI binaries and packages them with public documentation and `SHA256SUMS`: `.tar.gz` on Unix, `.zip` on Windows, named by version and Rust target. Runs reuse Rust dependency caches and cancel superseded runs.
 
-Pushing a version tag such as `v0.1.2` automatically validates that it matches the workspace version and belongs to `main` history, runs the reusable CI/package workflow on that exact commit, and publishes a **GitHub Release** after all assets are verified. Unix archives include `install.sh` and the Windows ZIP includes `install.ps1`/`install.cmd`; all three installers are also exported as standalone assets. Combined `SHA256SUMS` covers the three archives and three installer files, giving seven assets including the checksum file. The description uses the DeepSeek Responses API (`deepseek-flash` by default) when the repository secret `DEEPSEEK_API_KEY` is configured; missing credentials or provider failures retain a factual changelog. Existing releases/tags are never overwritten. See [release operations](docs/releases.md) for configuration, tag-based retries, privacy, prereleases, and verification boundaries.
+Pushing a version tag such as `v0.1.3` automatically validates that it matches the workspace version and belongs to `main` history, runs the reusable CI/package workflow on that exact commit, and publishes a **GitHub Release** after all assets are verified. Unix archives include `install.sh` and the Windows ZIP includes `install.ps1`/`install.cmd`; all three installers are also exported as standalone assets. Combined `SHA256SUMS` covers the three archives and three installer files, giving seven assets including the checksum file. The description uses the DeepSeek Responses API (`deepseek-flash` by default) when the repository secret `DEEPSEEK_API_KEY` is configured; missing credentials or provider failures retain a factual changelog. Existing releases/tags are never overwritten. See [release operations](docs/releases.md) for configuration, tag-based retries, privacy, prereleases, and verification boundaries.
 
 Release-tooling tests can also run locally with Python 3.11 or newer:
 
