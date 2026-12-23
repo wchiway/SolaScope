@@ -44,6 +44,8 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Edit user or project configuration in an interactive terminal interface.
+    Tui(crate::tui::Options),
     /// Update both CLI entry points from the latest stable GitHub Release.
     Update(crate::update::Options),
     /// Create the user configuration under ~/.solascope without overwriting it.

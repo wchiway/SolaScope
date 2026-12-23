@@ -19,7 +19,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod editing;
 mod environment;
+pub use editing::{
+    default_config_text, editable_user_config_path, project_config_path, validate_config_text,
+    ConfigEditContext,
+};
 pub use environment::Environment;
 
 macro_rules! section {
@@ -209,18 +214,7 @@ impl Config {
     /// directory, never from configuration-file locations or root settings.
     pub fn load(root: Option<&Path>, config_path: Option<&Path>) -> Result<Self> {
         let cwd = std::env::current_dir()?;
-        let env = std::env::vars_os()
-            .filter(|(key, _)| key.to_string_lossy().starts_with("SOLASCOPE__"))
-            .map(|(key, value)| {
-                Ok((
-                    key.into_string()
-                        .map_err(|_| invalid("invalid environment variable name"))?,
-                    value
-                        .into_string()
-                        .map_err(|_| invalid("configuration environment values must be UTF-8"))?,
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>>>()?;
+        let env = configuration_environment()?;
         let global = global_config_path()?;
         load_with_sources(root, config_path, &cwd, Some(&global), &env)
     }
@@ -566,11 +560,29 @@ fn resolve_paths(value: &mut toml::Value, base: &Path) -> Result<()> {
 }
 
 fn load_layer(path: &Path) -> Result<toml::Value> {
-    let text = fs::read_to_string(path)?;
-    let mut value: toml::Value = toml::from_str(&text)
+    parse_layer(path, &fs::read_to_string(path)?)
+}
+
+fn parse_layer(path: &Path, text: &str) -> Result<toml::Value> {
+    let mut value: toml::Value = toml::from_str(text)
         .map_err(|_| invalid("invalid TOML configuration (values redacted)"))?;
     resolve_paths(&mut value, path.parent().unwrap_or(Path::new(".")))?;
     Ok(value)
+}
+
+fn configuration_environment() -> Result<BTreeMap<String, String>> {
+    std::env::vars_os()
+        .filter(|(key, _)| key.to_string_lossy().starts_with("SOLASCOPE__"))
+        .map(|(key, value)| {
+            Ok((
+                key.into_string()
+                    .map_err(|_| invalid("invalid environment variable name"))?,
+                value
+                    .into_string()
+                    .map_err(|_| invalid("configuration environment values must be UTF-8"))?,
+            ))
+        })
+        .collect()
 }
 
 fn environment_layer(
@@ -642,6 +654,18 @@ fn load_with_sources(
     global: Option<&Path>,
     env: &BTreeMap<String, String>,
 ) -> Result<Config> {
+    load_with_staged_sources(root, config_path, cwd, global, env, None, true)
+}
+
+fn load_with_staged_sources(
+    root: Option<&Path>,
+    config_path: Option<&Path>,
+    cwd: &Path,
+    global: Option<&Path>,
+    env: &BTreeMap<String, String>,
+    staged: Option<(&Path, &str)>,
+    include_project: bool,
+) -> Result<Config> {
     let explicit_root = root.map(|path| absolute(path, cwd)).or_else(|| {
         env.get("SOLASCOPE__PROJECT__ROOT")
             .map(|path| absolute(Path::new(path), cwd))
@@ -666,20 +690,37 @@ fn load_with_sources(
     let sources = global
         .into_iter()
         .map(|path| (path, false, true))
-        .chain(std::iter::once((
-            project.as_path(),
-            config_path.is_some(),
-            false,
-        )));
+        .chain(include_project.then_some((project.as_path(), config_path.is_some(), false)));
     for (path, required, user_defaults) in sources {
-        let present = match fs::metadata(path) {
-            Ok(_) => true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !required => false,
-            Err(error) => return Err(error.into()),
+        let staged_text = staged
+            .filter(|(staged_path, _)| {
+                if *staged_path == path {
+                    return true;
+                }
+                // A user configuration can link to an explicitly edited file.
+                // Use the draft in both layers, retaining each selected path's
+                // own relative-path and dotenv location rather than stale data.
+                match (staged_path.canonicalize(), path.canonicalize()) {
+                    (Ok(staged), Ok(current)) => staged == current,
+                    _ => false,
+                }
+            })
+            .map(|(_, text)| text);
+        let present = if staged_text.is_some() {
+            true
+        } else {
+            match fs::metadata(path) {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound && !required => false,
+                Err(error) => return Err(error.into()),
+            }
         };
         if present {
             log_directory = path.parent().unwrap_or(&selected).to_path_buf();
-            let layer = load_layer(path)?;
+            let layer = match staged_text {
+                Some(text) => parse_layer(path, text)?,
+                None => load_layer(path)?,
+            };
             explicit_index |= layer
                 .get("project")
                 .and_then(|v| v.get("index_dir"))
@@ -768,15 +809,7 @@ fn global_config_path() -> Result<PathBuf> {
 pub fn write_default_config(directory: &Path) -> Result<PathBuf> {
     fs::create_dir_all(directory)?;
     let directory = fs::canonicalize(directory)?;
-    let mut template = toml::Value::try_from(Config::default())
-        .map_err(|_| invalid("cannot render default configuration"))?;
-    let project = template["project"]
-        .as_table_mut()
-        .ok_or_else(|| invalid("invalid default project settings"))?;
-    project.remove("root");
-    project.remove("index_dir");
-    let body = toml::to_string_pretty(&template)
-        .map_err(|_| invalid("cannot render default configuration"))?;
+    let text = default_config_text()?;
     let path = directory.join(CONFIG_FILE_NAME);
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -786,8 +819,7 @@ pub fn write_default_config(directory: &Path) -> Result<PathBuf> {
         options.mode(0o600);
     }
     let mut file = options.open(&path)?;
-    file.write_all(b"# User defaults; project root and index directory are determined per command.\n# Configure cloud embedding and reranking providers once for MCP search.\n# Configured remote models are allowed by default and may send source and incur charges.\n# Set privacy.remote_opt_in = false to block remote models.\n# Providers remain disabled until configured; API keys belong in the neighboring .env or process environment.\n")?;
-    file.write_all(body.as_bytes())?;
+    file.write_all(text.as_bytes())?;
     file.sync_all()?;
     Ok(path)
 }

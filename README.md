@@ -85,7 +85,7 @@ Create user defaults once, then configure your preferred cloud embedding and rer
 solascope init
 ```
 
-See [creating configuration files](docs/configuration.md#create-a-configuration) for the generated paths, optional project settings, custom files, and legacy-name migration.
+To configure settings interactively, run `solascope tui` or `sas tui`. The editor opens user defaults; use `sas tui --project` for project overrides or `sas --config ./settings.toml tui` for a custom file. `Enter` edits, `Ctrl+S` validates and saves, and `q` exits with an unsaved-change confirmation. See the [interactive editor](docs/configuration.md#interactive-configuration-editor) and [creating configuration files](docs/configuration.md#create-a-configuration) for details.
 
 Connect your coding client's MCP server configuration:
 

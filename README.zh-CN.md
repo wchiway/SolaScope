@@ -85,7 +85,7 @@ cargo build --release --locked -p solascope-cli --bins
 solascope init
 ```
 
-生成路径、可选项目配置、自定义文件及旧文件名迁移步骤见[创建配置文件说明](docs/configuration.md#create-a-configuration)。
+也可输入 `solascope tui` 或 `sas tui` 交互修改配置。默认编辑用户配置；`sas tui --project` 编辑项目覆盖项，`sas --config ./settings.toml tui` 编辑指定文件。`Enter` 编辑，`Ctrl+S` 校验并保存，`q` 退出时确认未保存修改。详见[交互配置界面](docs/configuration.md#interactive-configuration-editor)和[创建配置文件说明](docs/configuration.md#create-a-configuration)。
 
 在编码客户端配置 MCP 服务：
 

@@ -52,6 +52,39 @@ Automatic loading prefers `config.toml` over `.solascope.toml` **within the same
 
 Each CLI invocation reloads configuration. Restart an existing MCP/watch service after edits; key-only changes do not require an index rebuild, but embedding compatibility changes may require one.
 
+## Interactive configuration editor
+
+Launch either entry point from an interactive terminal:
+
+```bash
+solascope tui
+sas tui                         # Same interface; edits user defaults
+sas tui --project               # Edit the selected project's configuration
+sas tui --project --root ./repo # Select another project
+sas --config ./settings.toml tui # Edit exactly this file
+```
+
+The default target is the user file actually selected by the loader, including legacy fallbacks; opening the editor does not create a preferred file that shadows existing legacy settings. `--project` uses normal project-directory and filename discovery. `--config` selects an exact file and cannot be combined with `--project`. A missing file is created only after an explicit save. New user files contain the same portable defaults as `init`; new project/custom files contain only the overrides you enter.
+
+| Key | Action |
+| --- | --- |
+| `Tab`, left/right arrows | Focus configuration sections or fields |
+| Up/down arrows, `j` / `k` | Select a section or field |
+| `[` / `]` | Previous/next section |
+| `Enter`, `e`, Space | Edit a value; booleans toggle immediately |
+| `r` | Remove the selected file override, restoring a default or unset value |
+| `Ctrl+S` | Validate and save the selected file |
+| `q`, `Esc`, `Ctrl+C` | Quit; confirm unsaved file changes |
+| `?`, `F1` | Keyboard help |
+
+Inside the value editor, text needs no quotes; arrays and inline tables use TOML syntax. `Enter` applies the value in memory, `Esc` or `Ctrl+C` cancels that edit, `Ctrl+U` clears the input, and `Ctrl+S` applies and saves. The quit confirmation offers save, discard, or continue editing.
+
+Values marked **File** come from the selected raw TOML document. **Default** means a built-in default, not a merged runtime value; **Unset** is an absent optional field. Before saving, raw TOML field names and types are checked, then the unsaved document is validated through normal configuration layering. Project/custom files inherit user settings; sibling `.env` and process overrides apply without being copied into TOML. User-default editing validates that user layer without inheriting unrelated project settings. Relative paths resolve beside the selected file. Editing does not flatten inherited settings or credentials into TOML. Restart running MCP/watch services after saving; model compatibility changes may require reindexing.
+
+The editor preserves comments and untouched settings and checks for external file changes before publication. Read-only/nonregular destinations and leaf-file symlinks/reparse points are refused. Existing directory aliases are resolved on opening, supporting standard macOS temporary paths; later symlink/reparse changes in the resolved destination path are rejected. Git metadata and `.env` files cannot be edited. New Unix files have mode `0600`. Both new and existing files use a same-directory staged rename; hard-link support is not required. External-change detection is optimistic, not a lock shared with other editors; avoid simultaneous writers. Configuration documents are limited to 1 MiB and individual edits to 64 KiB. At least a 60-column, 16-row terminal is required to show the full layout.
+
+Starting the editor never initializes an index, constructs model providers, makes model requests, or changes `.env`. Syntactically malformed TOML must first be repaired in a text editor; semantically invalid fields can be corrected before saving. `--json` and redirected stdin/stdout are rejected before terminal initialization or file writes. A source build containing this feature is required; existing installed binaries are not updated automatically.
+
 ## Sources and precedence
 
 Configuration sources apply in this order, from highest to lowest priority:

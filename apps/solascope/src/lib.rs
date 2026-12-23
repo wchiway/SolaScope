@@ -3,6 +3,7 @@
 mod cli;
 mod logging;
 mod mcp;
+mod tui;
 mod update;
 
 use std::{
@@ -44,6 +45,19 @@ pub fn run() -> i32 {
                 Ok(()) => 0,
                 Err(error) => report_error(error, cli.json),
             },
+            Err(error) => report_error(error, cli.json),
+        };
+    }
+    if let Command::Tui(options) = &cli.command {
+        let result = if cli.json {
+            Err(Error::InvalidInput(
+                "tui is interactive and cannot use --json".into(),
+            ))
+        } else {
+            tui::run(options, cli.root.as_deref(), cli.config.as_deref())
+        };
+        return match result {
+            Ok(()) => 0,
             Err(error) => report_error(error, cli.json),
         };
     }
@@ -174,8 +188,8 @@ async fn execute(cli: Cli, config: Config) -> Result<()> {
         rerank: !cli.no_rerank,
     };
     match cli.command {
-        Command::Update(_) | Command::Init { .. } | Command::Ignore { .. } => {
-            unreachable!("file creation commands handled above")
+        Command::Tui(_) | Command::Update(_) | Command::Init { .. } | Command::Ignore { .. } => {
+            unreachable!("interactive and file creation commands handled above")
         }
         Command::Index {
             rebuild,
