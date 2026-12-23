@@ -1,13 +1,15 @@
 use globset::{Glob, GlobMatcher};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use solascope_core::{
-    project_id, validate_relative_path, Chunk, Error, IndexGeneration, IndexStatus, LexicalIndex,
+    validate_relative_path, Chunk, Error, IndexGeneration, IndexStatus, LexicalIndex,
     MetadataStore, ModelFingerprint, RankedChunk, Result, SourceFile, SymbolRequest, VectorIndex,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+mod project;
 
 pub const DATABASE_NAME: &str = "index.sqlite3";
 
@@ -185,7 +187,10 @@ pub struct Store {
 
 impl Store {
     pub fn open(index_dir: &Path, root: &Path, create: bool) -> Result<Self> {
-        let root = root.canonicalize()?;
+        Self::open_canonical_root(index_dir, root.canonicalize()?, create)
+    }
+
+    fn open_canonical_root(index_dir: &Path, root: PathBuf, create: bool) -> Result<Self> {
         if create {
             fs::create_dir_all(index_dir)?;
         }
@@ -222,7 +227,6 @@ impl Store {
                  upgrade SolaScope or use a new index directory"
             )));
         }
-        let id = project_id(&root);
         let recorded: Option<(String, String)> = if version > 0 {
             connection
                 .query_row("SELECT id, root FROM projects LIMIT 1", [], |row| {
@@ -235,13 +239,7 @@ impl Store {
         };
         // A rejected root must not upgrade someone else's index or change its
         // journal mode. Supported migrations keep the projects table stable.
-        if recorded.as_ref().is_some_and(|(existing, existing_root)| {
-            existing != &id || existing_root != &root.to_string_lossy()
-        }) {
-            return Err(Error::Storage(
-                "this index belongs to another project root".into(),
-            ));
-        }
+        let id = project::resolve_id(recorded.as_ref(), &root)?;
         if version < SCHEMA_VERSION {
             if !create {
                 // Read-only commands never modify the index, not even to upgrade it.
@@ -290,6 +288,12 @@ impl Store {
             index_dir: index_dir.canonicalize()?,
             project_id: id,
         })
+    }
+
+    /// Identity established by the index's first writer, independent of the
+    /// current platform's spelling of the source root.
+    pub fn project_id(&self) -> &str {
+        &self.project_id
     }
 
     fn verify_lock(&self, lock: &WriterLock) -> Result<()> {
@@ -1078,7 +1082,7 @@ impl VectorIndex for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solascope_core::{hash_text, EMBEDDING_TEMPLATE_VERSION};
+    use solascope_core::{hash_text, project_id, EMBEDDING_TEMPLATE_VERSION};
 
     fn update(root: &Path, path: &str, name: &str) -> FileUpdate {
         // Store::open identifies projects by the canonical source root.
@@ -1405,6 +1409,137 @@ mod tests {
         store.integrity_check().unwrap();
         drop(lock);
         assert!(Store::open(&directory, root.path(), false).is_ok());
+    }
+
+    #[test]
+    fn cross_platform_opens_preserve_chunks_vectors_and_the_original_identity() {
+        // Only substitute the canonical source-root spelling, not the database
+        // location, so both directions can run on every CI platform.
+        for (owner, current) in [
+            ("/mnt/c/work/app", r"\\?\C:\work\app"),
+            (r"\\?\D:\Work\App", "/mnt/d/Work/App"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let directory = root.path().join(".solascope");
+            let lock = WriterLock::acquire(&directory).unwrap();
+            let mut store = Store::open_canonical_root(&directory, owner.into(), true).unwrap();
+            let id = store.project_id().to_owned();
+            let mut original = update(root.path(), "lib.rs", "greet");
+            original.chunks[0].project_id = id.clone();
+            let fingerprint = fingerprint();
+            let vectors = [vector(&original.chunks[0], [1.0, 0.0], true)];
+            let generation = commit(
+                &mut store,
+                &lock,
+                std::slice::from_ref(&original),
+                &[],
+                Some(&fingerprint),
+                &vectors,
+            )
+            .unwrap();
+            drop(store);
+            let before = fs::read(directory.join(DATABASE_NAME)).unwrap();
+
+            let reader = Store::open_canonical_root(&directory, current.into(), false).unwrap();
+            assert_eq!(reader.project_id(), id);
+            assert_eq!(reader.status().unwrap().root, current);
+            assert_eq!(reader.status().unwrap().index_version, generation.version);
+            assert_eq!(
+                reader.lexical_search("greet", 10, None).unwrap()[0].chunk,
+                original.chunks[0]
+            );
+            assert_eq!(
+                reader
+                    .cached_vectors(
+                        &fingerprint,
+                        &[original.chunks[0].embedding_hash.clone()],
+                        false
+                    )
+                    .unwrap()[&original.chunks[0].embedding_hash],
+                vectors[0].vector
+            );
+            drop(reader);
+            assert_eq!(fs::read(directory.join(DATABASE_NAME)).unwrap(), before);
+
+            let mut writer = Store::open_canonical_root(&directory, current.into(), true).unwrap();
+            let unchanged = commit(&mut writer, &lock, &[], &[], Some(&fingerprint), &[]).unwrap();
+            assert_eq!(unchanged.version, generation.version);
+            let mut added = update(root.path(), "new.rs", "welcome");
+            added.chunks[0].project_id = writer.project_id().to_owned();
+            let added_vectors = [vector(&added.chunks[0], [0.0, 1.0], true)];
+            commit(
+                &mut writer,
+                &lock,
+                &[added],
+                &[],
+                Some(&fingerprint),
+                &added_vectors,
+            )
+            .unwrap();
+            let status = writer.status().unwrap();
+            assert_eq!((status.files, status.chunks, status.vectors), (2, 2, 2));
+            assert_eq!(status.project_id, id);
+            assert_eq!(
+                writer.lexical_search("greet", 10, None).unwrap()[0].chunk,
+                original.chunks[0]
+            );
+            let recorded: (String, String) = writer
+                .connection
+                .query_row("SELECT id, root FROM projects", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .unwrap();
+            assert_eq!(recorded, (id, owner.to_owned()));
+            writer.integrity_check().unwrap();
+            drop(writer);
+            assert!(Store::open_canonical_root(&directory, owner.into(), false).is_ok());
+        }
+    }
+
+    #[test]
+    fn cross_platform_roots_can_upgrade_legacy_indexes_without_rebinding_them() {
+        for (owner, current) in [
+            ("/mnt/c/work/app", r"\\?\C:\work\app"),
+            (r"\\?\D:\work\app", "/mnt/d/work/app"),
+        ] {
+            let index = tempfile::tempdir().unwrap();
+            let path = index.path().join(DATABASE_NAME);
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(include_str!("migrations/0001_initial.sql"))
+                .unwrap();
+            connection.pragma_update(None, "user_version", 1).unwrap();
+            let id = project_id(Path::new(owner));
+            connection
+                .execute(
+                    "INSERT INTO projects(id, root, created_at) VALUES (?1, ?2, 0)",
+                    params![id, owner],
+                )
+                .unwrap();
+            drop(connection);
+            let before = fs::read(&path).unwrap();
+            assert!(matches!(
+                Store::open_canonical_root(index.path(), current.into(), false),
+                Err(Error::IndexOutdated(_))
+            ));
+            assert_eq!(fs::read(&path).unwrap(), before);
+            let _lock = WriterLock::acquire(index.path()).unwrap();
+            let store = Store::open_canonical_root(index.path(), current.into(), true).unwrap();
+            assert_eq!(store.project_id(), id);
+            assert_eq!(
+                store
+                    .connection
+                    .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                    .unwrap(),
+                SCHEMA_VERSION
+            );
+            let recorded_root: String = store
+                .connection
+                .query_row("SELECT root FROM projects", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(recorded_root, owner);
+            store.integrity_check().unwrap();
+        }
     }
 
     #[test]

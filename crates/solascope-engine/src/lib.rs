@@ -1,6 +1,6 @@
 use solascope_config::Config;
 use solascope_core::{
-    json_size, project_id, truncate_text, Chunk, ContextLimitKind, ContextOverflow, ContextRequest,
+    json_size, truncate_text, Chunk, ContextLimitKind, ContextOverflow, ContextRequest,
     ContextResponse, ContextStopReason, DiagnosticCheck, DoctorReport, Error, IndexReport,
     IndexStatus, LexicalIndex, MetadataStore, RankedChunk, RerankDocument, RerankScore, Result,
     SearchMode, SearchRequest, SearchResponse, SearchResult, SearchTimings, SourceFile,
@@ -261,7 +261,7 @@ impl Engine {
                 deleted = removed.len(),
                 "scan complete"
             );
-            let id = project_id(&self.config.project.root);
+            let id = store.project_id().to_owned();
             let options = self.parser_options();
             let jobs = self.config.index.max_concurrent_jobs;
             let updates: Vec<FileUpdate> = tokio::select! {

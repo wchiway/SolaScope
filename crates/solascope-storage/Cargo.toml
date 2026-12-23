@@ -13,6 +13,7 @@ solascope-core.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 fs2.workspace = true
+same-file.workspace = true
 globset.workspace = true
 
 [dev-dependencies]

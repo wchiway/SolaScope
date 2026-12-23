@@ -2615,6 +2615,7 @@ name = "solascope-engine"
 version = "0.1.3"
 dependencies = [
  "rayon",
+ "rusqlite",
  "serde_json",
  "solascope-config",
  "solascope-core",
@@ -2684,6 +2685,7 @@ dependencies = [
  "fs2",
  "globset",
  "rusqlite",
+ "same-file",
  "serde_json",
  "solascope-core",
  "tempfile",
