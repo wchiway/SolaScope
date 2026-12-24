@@ -93,9 +93,45 @@ class CollectReleaseTests(unittest.TestCase):
             root = Path(directory)
             artifacts = self.fixture(root)
             shutil.rmtree(artifacts / ("solascope-" + TARGETS[0]))
-            with self.assertRaisesRegex(ValueError, "all three"):
+            with self.assertRaisesRegex(ValueError, "exactly the configured"):
                 collect_releases(artifacts, root / "release", "0.1.0")
             self.assertFalse((root / "release").exists())
+
+    def test_collects_linux_windows_with_explicit_platforms(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifacts = self.fixture(root)
+            shutil.rmtree(artifacts / ("solascope-" + TARGETS[1]))
+            script = Path(__file__).with_name("collect_release.py")
+            result = subprocess.run(
+                [
+                    sys.executable, "-I", "-B", str(script),
+                    "--artifacts", str(artifacts), "--output", str(root / "release"),
+                    "--version", "0.1.0", "--platforms", "linux", "windows",
+                ],
+                capture_output=True, encoding="utf-8",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Prepared 2 native packages", result.stdout)
+            output = root / "release"
+            self.assertEqual(len(list(output.iterdir())), 6)
+            checksums = (output / "SHA256SUMS").read_text().splitlines()
+            self.assertEqual(len(checksums), 5)
+            for entry in checksums:
+                digest, name = entry.split("  ", 1)
+                self.assertEqual(digest, hashlib.sha256((output / name).read_bytes()).hexdigest())
+
+    def test_explicit_platforms_reject_missing_or_unexpected_packages(self) -> None:
+        for removed in (None, TARGETS[2]):
+            with self.subTest(removed=removed), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                artifacts = self.fixture(root)
+                if removed:
+                    shutil.rmtree(artifacts / ("solascope-" + TARGETS[1]))
+                    shutil.rmtree(artifacts / ("solascope-" + removed))
+                with self.assertRaisesRegex(ValueError, "exactly the configured"):
+                    collect_releases(artifacts, root / "release", "0.1.0", ("linux", "windows"))
+                self.assertFalse((root / "release").exists())
 
     def test_rejects_the_wrong_source_version(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

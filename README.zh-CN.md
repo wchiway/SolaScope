@@ -12,7 +12,7 @@
 - **独立模型配置**：Embedding 与重排分别选择服务，支持 Ollama、OpenAI 兼容接口、百炼 DashScope、硅基流动，以及可选的本地 ONNX 重排。
 - **共用检索引擎**：CLI、MCP 和评测工具使用同一套索引与检索实现。
 
-当前正式版本：**0.1.3**。[GitHub Releases v0.1.3](https://github.com/wchiway/SolaScope/releases/tag/v0.1.3) 提供 Windows x64、Linux x64（glibc）和 Apple Silicon Mac 的预编译包。此版本包含默认配置文件名 `config.toml` 与旧名兼容、明确的 Agent 自主优先调用 MCP 指引，以及可配置的上下文预算与分页。已验证范围见[支持与限制](docs/implementation-status.md)。详细文档使用英文。
+当前源码版本：**0.1.4**，新增交互配置编辑器（`solascope tui` / `sas tui`）和 Windows/WSL 项目索引共享兼容修复。[GitHub Releases v0.1.4](https://github.com/wchiway/SolaScope/releases/tag/v0.1.4) 仅在 tag 触发的验证与打包全部通过后发布；在此之前，可从源码构建或使用上一版本 [v0.1.3](https://github.com/wchiway/SolaScope/releases/tag/v0.1.3)。v0.1.4 预编译包面向 Windows x64 和 Linux x64（glibc）；macOS 构建与测试暂时停用；已验证范围见[支持与限制](docs/implementation-status.md)。详细文档使用英文。
 
 ## 架构概览
 
@@ -40,8 +40,8 @@ powershell -c "irm https://raw.githubusercontent.com/wchiway/SolaScope/main/inst
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh
-# 可选：指定已发布版本和二进制目录。
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh -s -- --version 0.1.3 --bin-dir "$HOME/.local/bin"
+# 可选：v0.1.4 发布后，指定版本和二进制目录。
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/wchiway/SolaScope/main/install.sh | sh -s -- --version 0.1.4 --bin-dir "$HOME/.local/bin"
 ```
 
 上述命令执行远程 `main` 上的脚本；安装过程仍会下载已发布 Release 的二进制归档。
@@ -265,9 +265,9 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 ```
 
-GitHub Actions 已配置在 Linux、macOS、Windows 上执行工作区格式检查、Clippy、默认测试和打包测试，`local-rerank` 测试单独在 Linux 任务运行。所有检查通过后，可复用工作流构建两个 CLI 二进制，并连同公开文档及 `SHA256SUMS` 打包：Unix 使用 `.tar.gz`，Windows 使用 `.zip`，按版本和 Rust target 命名。工作流复用 Rust 依赖缓存，并取消被新提交替代的旧运行。
+GitHub Actions 已配置在 Linux、Windows 上执行工作区格式检查、Clippy、默认测试和打包测试，`local-rerank` 测试单独在 Linux 任务运行。macOS 的构建与测试暂时停用，v0.1.4 不提供 macOS 归档。所有检查通过后，可复用工作流构建两个 CLI 二进制，并连同公开文档及 `SHA256SUMS` 打包：Unix 使用 `.tar.gz`，Windows 使用 `.zip`，按版本和 Rust target 命名。工作流复用 Rust 依赖缓存，并取消被新提交替代的旧运行。
 
-推送 `v0.1.3` 这样的版本 tag 后，工作流自动校验它与工作区版本一致且提交属于 `main` 历史，对该提交运行可复用的 CI/打包流程，并在全部资产验证通过后正式发布 **GitHub Release**。Unix 归档内包含 `install.sh`，Windows ZIP 内包含 `install.ps1`/`install.cmd`；三份安装脚本也作为独立资产发布。合并的 `SHA256SUMS` 覆盖三个归档和三份安装脚本，加上校验文件共七个资产。配置仓库 Secret `DEEPSEEK_API_KEY` 后，Description 通过 DeepSeek Responses 接口生成摘要，默认模型为 `deepseek-flash`；缺少密钥或接口失败时保留事实性提交记录，不阻断已验证的发行。已有 Release/tag 不会被覆盖。配置、按 tag 重试、隐私、预发布及验证边界见[发布操作说明](docs/releases.md)。
+推送 `v0.1.4` 这样的版本 tag 后，工作流自动校验它与工作区版本一致且提交属于 `main` 历史，对该提交运行可复用的 CI/打包流程，并在全部资产验证通过后正式发布 **GitHub Release**。Unix 归档内包含 `install.sh`，Windows ZIP 内包含 `install.ps1`/`install.cmd`；三份安装脚本也作为独立资产发布。合并的 `SHA256SUMS` 覆盖 Linux、Windows 两个归档和三份安装脚本，加上校验文件共六个资产。配置仓库 Secret `DEEPSEEK_API_KEY` 后，Description 通过 DeepSeek Responses 接口生成摘要，默认模型为 `deepseek-flash`；缺少密钥或接口失败时保留事实性提交记录，不阻断已验证的发行。已有 Release/tag 不会被覆盖。配置、按 tag 重试、隐私、预发布及验证边界见[发布操作说明](docs/releases.md)。
 
 发行工具测试也可使用 Python 3.11 或更新版本在本地运行：
 

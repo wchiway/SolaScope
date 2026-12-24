@@ -82,8 +82,14 @@ def verify_archive(archive: Path, windows: bool) -> None:
         raise ValueError("package is missing binaries or documentation")
 
 
-def collect_releases(artifacts: Path, output: Path, version: str) -> list[Path]:
+def collect_releases(
+    artifacts: Path, output: Path, version: str,
+    required_platforms: tuple[str, ...] = ("linux", "macos", "windows"),
+) -> list[Path]:
     validate_version(version)
+    required = set(required_platforms)
+    if not {"linux", "windows"} <= required <= {"linux", "macos", "windows"}:
+        raise ValueError("release platforms must include Linux and Windows")
     artifacts = artifacts.resolve(strict=True)
     packages = []
     platforms = set()
@@ -117,8 +123,8 @@ def collect_releases(artifacts: Path, output: Path, version: str) -> list[Path]:
             raise ValueError("artifact checksum mismatch")
         verify_archive(archive, platform == "windows")
         packages.append((archive, digest.hexdigest()))
-    if platforms != {"linux", "macos", "windows"}:
-        raise ValueError("release requires all three native platform packages")
+    if platforms != required:
+        raise ValueError("release requires exactly the configured native platform packages")
 
     # Export validated resources without extracting or executing either archive.
     windows_archive = next(archive for archive, _ in packages if archive.suffix == ".zip")
@@ -155,8 +161,13 @@ def main() -> None:
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("dist/release"))
     parser.add_argument("--version", required=True)
+    parser.add_argument(
+        "--platforms", nargs="+", choices=("linux", "macos", "windows"),
+        default=("linux", "macos", "windows"),
+        help="Exact set of native platforms required for publication",
+    )
     args = parser.parse_args()
-    packages = collect_releases(args.artifacts, args.output, args.version)
+    packages = collect_releases(args.artifacts, args.output, args.version, tuple(args.platforms))
     print(f"Prepared {len(packages)} native packages for v{args.version}")
 
 

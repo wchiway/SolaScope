@@ -19,6 +19,7 @@ class PrepareReleaseTests(unittest.TestCase):
         self.command(root, "config", "user.name", "Test")
         self.command(root, "config", "user.email", "test@example.invalid")
         self.command(root, "config", "commit.gpgsign", "false")
+        self.command(root, "config", "tag.gpgsign", "false")
         self.command(root, "config", "core.hooksPath", str(root / "unused-hooks"))
         (root / "Cargo.toml").write_text(
             '[workspace.package]\nversion = "0.1.0"\n', encoding="utf-8"

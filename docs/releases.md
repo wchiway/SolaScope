@@ -1,6 +1,6 @@
 # Release automation
 
-A push of an existing version tag such as `v0.1.3` runs `.github/workflows/release.yml`. Successful validation, packaging, and description generation publish a GitHub Release automatically. Commit-message-based draft creation and cross-run CI artifact selection are no longer used.
+A push of an existing version tag such as `v0.1.4` runs `.github/workflows/release.yml`. Successful validation, packaging, and description generation publish a GitHub Release automatically. Commit-message-based draft creation and cross-run CI artifact selection are no longer used.
 
 ## Repository configuration
 
@@ -24,20 +24,20 @@ If the key is absent, the provider rejects the request, the connection fails, or
 3. Create a lightweight or annotated tag exactly matching the workspace version, then push that tag:
 
 ```bash
-git tag v0.1.3
-git push origin v0.1.3
+git tag v0.1.4
+git push origin v0.1.4
 ```
 
-These are maintainer operations, not performed by the installer or local validation. Replace `v0.1.3` with the intended version. Do not move or replace an existing published tag.
+These are maintainer operations, not performed by the installer or local validation. Replace `v0.1.4` with the intended version. Do not move or replace an existing published tag.
 
 4. Watch the **Release** workflow. It performs the following:
    - Checks the tag is `v<SemVer>`, resolves annotated tags to their commit, matches the triggering checkout, and confirms the commit belongs to `origin/main` history.
-   - Runs the reusable **Test and package** workflow on the tag's exact commit: three-platform validation, optional Linux local-reranker tests, and three platform builds.
-   - Downloads only the packages produced in this same run, verifies archive contents and hashes, and exports standalone installers from the validated archives. The Linux and macOS copies of `install.sh` must be byte-identical.
+   - Runs the reusable **Test and package** workflow on the tag's exact commit: Linux/Windows validation and builds, plus optional Linux local-reranker tests. macOS builds and tests are temporarily paused.
+   - Downloads only the packages produced in this same run, verifies archive contents and hashes, and exports standalone installers from the validated archives. Collection explicitly requires exactly Linux and Windows packages via `--platforms linux windows`. The collector retains its three-platform default for when macOS jobs resume; multiple Unix copies of `install.sh` must be byte-identical.
    - Builds an author-free bounded changelog; optionally sends it to DeepSeek for a labeled summary, then appends the factual commit list and distribution information.
    - Rechecks the remote tag immediately before release creation, rejects an existing release, creates a temporary draft, uploads every asset, verifies asset names/sizes/SHA-256 digests, and publishes only after all uploads succeed.
 
-There are seven assets: three platform archives, `install.sh`, `install.ps1`, `install.cmd`, and `SHA256SUMS`. The checksum file covers the other six assets. Upload verification fails closed if GitHub reports a missing/mismatched asset digest, an unexpected filename, an incorrect size, or an incomplete upload; the release remains a draft for inspection rather than being published. Windows x64 release builds use static CRT linkage and inspect ordinary and delay-loaded PE imports for non-system dependencies. The Windows installer resources are also inside the Windows ZIP, and `install.sh` is inside each Unix archive; public installation/release guides are packaged on all platforms.
+While macOS is paused, there are six assets: two Linux/Windows archives, `install.sh`, `install.ps1`, `install.cmd`, and `SHA256SUMS`. The checksum file covers the other five assets. Upload verification fails closed if GitHub reports a missing/mismatched asset digest, an unexpected filename, an incorrect size, or an incomplete upload; the release remains a draft for inspection rather than being published. Windows x64 release builds use static CRT linkage and inspect ordinary and delay-loaded PE imports for non-system dependencies. The Windows installer resources are also inside the Windows ZIP, and `install.sh` is inside each Unix archive; public installation/release guides are packaged on all platforms.
 
 SemVer prerelease versions, such as `v0.2.0-rc.1`, publish as prereleases and are not selected by the installer’s stable/latest lookup. Stable releases use GitHub's legacy date/version selection for latest, rather than forcibly marking an older maintenance release as latest.
 
@@ -46,7 +46,7 @@ SemVer prerelease versions, such as `v0.2.0-rc.1`, publish as prereleases and ar
 You may rerun a failed workflow from Actions, or dispatch it on an existing tag:
 
 ```bash
-gh workflow run release.yml --ref v0.1.3
+gh workflow run release.yml --ref v0.1.4
 ```
 
 Dispatching on a branch is rejected. Retry runs validate and rebuild that tag instead of trusting an arbitrary past run ID. Existing releases, including drafts left by interrupted uploads, are never overwritten automatically. Inspect a partial draft and its assets before deciding how to recover; the workflow does not delete assets, delete releases, move tags, or rewrite history on your behalf.

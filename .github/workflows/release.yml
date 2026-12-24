@@ -62,7 +62,7 @@ jobs:
   test-and-package:
     needs: prepare
     # No secrets are inherited by build or test jobs. The called workflow checks
-    # out this exact tag's commit and uploads the three platform packages here.
+    # out this exact tag's commit and uploads the Linux/Windows packages here.
     uses: ./.github/workflows/ci.yml
     with:
       source_sha: ${{ needs.prepare.outputs.source_sha }}
@@ -93,7 +93,8 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           python -I -B .github/scripts/collect_release.py \
-              --artifacts dist/ci-artifacts --output dist/release --version "$RELEASE_VERSION"
+              --artifacts dist/ci-artifacts --output dist/release --version "$RELEASE_VERSION" \
+              --platforms linux windows
       - uses: actions/upload-artifact@v7
         with:
           name: release-assets
@@ -205,4 +206,4 @@ jobs:
           fi
           gh api --method PATCH "repos/$GH_REPO/releases/$release_id" \
               -F draft=false -f make_latest="$latest" >/dev/null
-          printf 'Published %s with three platform archives and Unix/Windows installers.\n' "$RELEASE_TAG"
+          printf 'Published %s with Linux/Windows archives and installers.\n' "$RELEASE_TAG"
